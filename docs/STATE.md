@@ -3,7 +3,28 @@
 > 새 세션은 **이 파일만 읽고** 이어서 시작한다. (2026-11-17 기준 · 배포 `edopro-client:0.7.8`)
 > 최신 커밋: `2bda383`(LocalCore) 이후 → 이번 작업분 커밋 예정.
 
-## 0. 2026-12-02 — 참고 자료 조사 결과 (P3 방향 수정)
+## 0. 2026-12-02 — 배포(미니PC Docker) 완료
+
+| 항목 | 값 |
+|---|---|
+| 이미지 | `edopro-client:0.10.0` (직전 0.9.23) |
+| 컨테이너 | `edopro-client` · `-p 7556:80 -p 7560:80` · `-v /home/hellzsub/edopro-data:/data` |
+| 주소 | **http://192.168.0.53:7560/** · http://192.168.0.53:7556/ · **https://sw20103.synology.me:8451/** (모두 200) |
+| 빌드 자산 | `assets/index-Bh_hiKfU.js` (102.35 kB) |
+| 확인 | `/data/cards.json` 200(17MB), `#online` 딥링크에서 온라인 패널 렌더 |
+
+배포 절차(재사용):
+```bash
+cd client && npm run build
+ssh mini "rm -rf ~/edopro-client/dist"
+scp -O -r dist mini:~/edopro-client/
+ssh mini "cd ~/edopro-client && docker build -q -t edopro-client:<ver> . && docker rm -f edopro-client"
+ssh mini "docker run -d --name edopro-client --restart unless-stopped -p 7556:80 -p 7560:80 -v /home/hellzsub/edopro-data:/data edopro-client:<ver>"
+```
+
+---
+
+## 0-1. 2026-12-02 — 참고 자료 조사 결과 (P3 방향 수정)
 
 조사 문서: **`docs/REFERENCES.md`**
 
