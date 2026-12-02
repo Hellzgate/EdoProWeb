@@ -373,7 +373,7 @@ export function encodeCards(indices: number[], cancel = false): Uint8Array {
   return out;
 }
 
-/** SELECT_UNSELECT_CARD: [i32 0=선택/1=해제(-1=취소)][i32 idx] */
+/** SELECT_UNSELECT_CARD: [i32 1][i32 index] — type 은 **1 고정**(ocgcore), 취소 = -1 */
 export const encodeUnselect = (kind: number, index: number): Uint8Array => {
   const b = new Uint8Array(8);
   const dv = new DataView(b.buffer);
@@ -483,8 +483,9 @@ export function autoChoice(p: Prompt, ctx?: AutoContext): Uint8Array {
     case 'sum':
       return encodeCards(range(p.min || 1), p.cancelable && p.min === 0);
     case 'unselect':
-      if (p.select.length) return encodeUnselect(0, 0);
-      // 해제 응답의 index 는 **select + unselect 를 합친 배열** 기준이다
+      // ocgcore 의 SELECT_UNSELECT_CARD 응답은 **type=1** 만 유효하다(0/-1 외는 RETRY).
+      // index 는 select+unselect 를 합친 배열 기준.
+      if (p.select.length) return encodeUnselect(1, 0);
       if (p.unselect.length) return encodeUnselect(1, p.select.length);
       return encodeUnselect(-1, 0);
     case 'chain':

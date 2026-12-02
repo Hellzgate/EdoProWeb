@@ -235,13 +235,14 @@ describe('RemoteCore', () => {
     expect(core.roomState.timeLeft).toBe(300);
   });
 
-  it('STOC_REPLAY 는 원본을 캡처해 takeReplay 로 넘긴다', () => {
+  it('STOC_REPLAY 는 원본을 캡처해 takeReplay 로 넘긴다(여러 번 가능)', () => {
     const { core, socket } = harness();
     socket.open();
     const bytes = new Uint8Array([1, 2, 3, 4, 5]);
     socket.deliver(encodePacket(STOC.REPLAY, bytes));
     expect(Array.from(core.takeReplay()!)).toEqual([1, 2, 3, 4, 5]);
-    expect(core.takeReplay()).toBeNull();
+    // 사본을 돌려주므로 두 번째 저장도 가능해야 한다
+    expect(Array.from(core.takeReplay()!)).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('ERROR_MSG(JOIN) → 오류 상태와 메시지', () => {

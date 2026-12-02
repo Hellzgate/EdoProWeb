@@ -972,7 +972,7 @@ export class DuelScreen {
       }
       case 'unselect': {
         title('카드 선택/해제');
-        p.select.forEach((c, i) => add(`${name(c.code)}`, () => this.respond(encodeUnselect(0, i))));
+        p.select.forEach((c, i) => add(`${name(c.code)}`, () => this.respond(encodeUnselect(1, i))));
         p.unselect.forEach((c, i) =>
           add(`${name(c.code)} (해제)`, () => this.respond(encodeUnselect(1, p.select.length + i))),
         );

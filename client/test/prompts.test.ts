@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodePrompt } from '../src/duel/prompts.ts';
+import { autoChoice, decodePrompt } from '../src/duel/prompts.ts';
 import { MSG } from '../src/engine/msg.ts';
 
 /** 리틀엔디언 writer(테스트 전용) */
@@ -63,6 +63,18 @@ describe('decodePrompt', () => {
     expect(p.activate[0]!.desc).toBe(desc);
     expect(p.toBp).toBe(true);
     expect(p.toEp).toBe(true);
+  });
+
+  it('SELECT_UNSELECT_CARD 응답은 type=1 고정 (0 은 RETRY)', () => {
+    const p = {
+      kind: 'unselect' as const,
+      player: 0,
+      finishable: true,
+      cancelable: true,
+      select: [{ code: 1, ctrl: 0, loc: 2, seq: 0, pos: 0 }],
+      unselect: [],
+    };
+    expect(Array.from(autoChoice(p))).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
   });
 });
 
