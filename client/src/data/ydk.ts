@@ -1,9 +1,24 @@
 /**
- * `.ydk` 파서 — 온라인 덱 제출용(main/extra/side 모두 보존).
+ * `.ydk` 파서 — main/extra/side 보존.
  *
- * 로컬 듀얼(`DuelScreen.parseYdk`)은 한 덱을 양쪽에 복제하고 사이드를 버리지만,
- * 온라인은 사이드가 필요하므로 여기서 따로 다룬다.
- * 형식: `#주석`, `!side`, 카드 코드 한 줄에 하나. 알 수 없는 `!` 지시자는 무시.
+ * EDOPro/EDOPro 계열 `.ydk` 실제 형식(실측: `D:\edopro\deck\Time Wizard 1125.ydk`):
+ * ```
+ * #created by ...
+ * #main
+ * 46986414
+ * # 카드 이름(주석)
+ * #extra
+ * 12345678
+ * !side
+ * 87654321
+ * ```
+ * 즉 **구역 표시는 `#main` / `#extra` / `!side`** 다. 예전 구현은 `#...` 을 전부 주석으로
+ * 넘겨 엑스트라 카드가 메인으로 섞이는 버그가 있었다(2026-12-03 사용자 지적).
+ *
+ * 규칙:
+ * - `#main` · `#extra` · `!side` (대소문자 무시, `#!`/`!` 변형 허용)
+ * - 그 외 `#...` 은 주석, `!...` 은 알 수 없는 지시자로 무시
+ * - 카드 코드는 정수 한 줄
  */
 
 export interface YdkDeck {
@@ -12,19 +27,37 @@ export interface YdkDeck {
   side: number[];
 }
 
+type Zone = keyof YdkDeck;
+
+const ZONE_MARKERS: Record<string, Zone> = {
+  '#main': 'main',
+  '!main': 'main',
+  '#!main': 'main',
+  '#extra': 'extra',
+  '!extra': 'extra',
+  '#!extra': 'extra',
+  '!side': 'side',
+  '#side': 'side',
+  '#!side': 'side',
+};
+
 export function parseYdkDeck(text: string): YdkDeck {
   const deck: YdkDeck = { main: [], extra: [], side: [] };
-  let zone: keyof YdkDeck = 'main';
+  let zone: Zone = 'main';
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    if (line === '!side') {
-      zone = 'side';
+    if (!line) continue;
+
+    const marker = ZONE_MARKERS[line.toLowerCase()];
+    if (marker) {
+      zone = marker;
       continue;
     }
-    if (line.startsWith('!')) continue;
+
+    if (line.startsWith('#') || line.startsWith('!')) continue;
+
     const code = Number(line);
-    if (!Number.isFinite(code) || code <= 0) continue;
+    if (!Number.isInteger(code) || code <= 0) continue;
     deck[zone].push(code);
   }
   return deck;

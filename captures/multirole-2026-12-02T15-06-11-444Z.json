@@ -1,0 +1,8 @@
+{
+  "url": "wss://sw20103.synology.me:8451/duel-ws/api/servers/nas/connect",
+  "capturedAt": "2026-12-02T15:06:11.446Z",
+  "transport": "ws->tcp proxy",
+  "joined": false,
+  "hostInfo": null,
+  "packets": []
+}

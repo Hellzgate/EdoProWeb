@@ -43,10 +43,8 @@ export class OnlinePanel {
     this.proxyBase = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${this.baseHost}:7010`;
     this.render();
     this.bind();
-    // 기본값: 이 페이지 호스트의 미니PC 프록시(7010)
-    (this.root.querySelector('#ol-url') as HTMLInputElement).value = `${this.proxyBase}/api/servers/nas/connect`;
-    const roomHttp = `${location.protocol === 'https:' ? 'https' : 'http'}://${this.baseHost}:7010/api/servers/nas/rooms`;
-    (this.root.querySelector('#ol-rooms-url') as HTMLInputElement).value = roomHttp;
+    // 기본값: **같은 오리진**의 /duel-ws (nginx 가 미니PC 프록시 7010 으로 중계)
+    this.applyServerDefaults('nas');
     void this.checkProxy();
   }
 
@@ -66,8 +64,13 @@ export class OnlinePanel {
         <div class="tag" id="ol-proxy">프록시 확인 중…</div>
       </div>
       <div class="row">
-        <span class="tag">서버</span>
-        <input id="ol-url" type="text" style="min-width:280px" placeholder="ws://192.168.0.53:7919/" />
+        <span class="tag">내 서버</span>
+        <select id="ol-server" title="프록시 뒤의 EDOPro 서버">
+          <option value="nas">NAS Multirole (7911)</option>
+          <option value="nas2">NAS Multirole (7914)</option>
+        </select>
+        <span class="tag">WS 경로</span>
+        <input id="ol-url" type="text" style="min-width:320px" />
         <span class="tag">이름</span>
         <input id="ol-name" type="text" style="width:140px" placeholder="DUELIST" />
         <span class="tag">방 번호</span>
@@ -202,25 +205,40 @@ export class OnlinePanel {
       btn.disabled = !this.replay;
       this.set('ol-replay', this.replay ? `${this.replay.length.toLocaleString()}B 캡처됨` : '없음');
     });
-    core.on('error', (e) => this.log(`오류: ${e.message}`));
+    core.on('error', (e) => {
+      this.log(`오류: ${e.message}`);
+      if (location.protocol === 'https:' && /WebSocket|연결/i.test(e.message)) {
+        this.hint(`HTTPS(8451) 경유 WS가 막혀 있을 수 있습니다 — http://${location.hostname}:7560/ 로 접속해 보세요.`);
+      }
+    });
   }
 
-  /** 미니PC 프록시(7010)가 살아있는지 확인해 사용법 박스에 표시한다. */
+  /**
+   * 선택한 서버(nas/nas2)에 맞춰 WS·방목록 URL 을 채운다.
+   * **같은 오리진 `/duel-ws/`** 를 쓰므로 http(7560)·https(8451) 모두에서 동작하고,
+   * 브라우저의 혼합 콘텐츠 차단도 피한다.
+   */
+  private applyServerDefaults(server: string): void {
+    const wsBase = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host || `${this.baseHost}:7560`}`;
+    const httpBase = `${location.protocol === 'https:' ? 'https' : 'http'}://${location.host || `${this.baseHost}:7560`}`;
+    (this.root.querySelector('#ol-url') as HTMLInputElement).value = `${wsBase}/duel-ws/api/servers/${server}/connect`;
+    (this.root.querySelector('#ol-rooms-url') as HTMLInputElement).value = `${httpBase}/duel-ws/api/servers/${server}/rooms`;
+  }
+
+  /** 미니PC 프록시가 살아있는지(nginx 경유) 확인해 사용법 박스에 표시한다. */
   private async checkProxy(): Promise<void> {
-    const httpBase = this.proxyBase.replace(/^ws/, 'http');
+    const httpBase = `${location.protocol === 'https:' ? 'https' : 'http'}://${location.host || `${this.baseHost}:7560`}/duel-ws`;
     try {
       const r = await fetch(`${httpBase}/healthz`, { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = (await r.json()) as { ok?: boolean; connections?: number };
-      this.set('ol-proxy', `프록시 정상 · 연결 ${j.connections ?? 0}개 · ${httpBase}`);
+      this.set('ol-proxy', `프록시 정상 · 연결 ${j.connections ?? 0}개 · ${httpBase}/`);
       this.setColors('ol-proxy', '#9cf0b0');
     } catch {
       const https = location.protocol === 'https:';
       this.set(
         'ol-proxy',
-        https
-          ? `프록시 응답 없음 — HTTPS 페이지에서는 ws:// 가 차단됩니다. http://${this.baseHost}:7560/ 로 접속하거나 Synology 에 WSS 경로를 추가하세요.`
-          : `프록시 응답 없음 (${httpBase}) — 미니PC edopro-proxy/7010 확인`,
+        `프록시 응답 없음 (${httpBase}) — ${https ? 'Synology 8451 → 컨테이너 /duel-ws 경유' : '미니PC edopro-proxy/7010'} 확인`,
       );
       this.setColors('ol-proxy', '#ffb4a8');
     }
@@ -389,6 +407,9 @@ function statusLabel(s: RemoteStatus): string {
 function modeLabel(mode: number): string {
   return ['싱글', '매치', '태그', '릴레이', '임의'][mode] ?? `모드 ${mode}`;
 }
+
+
+
 
 
 

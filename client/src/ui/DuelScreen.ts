@@ -9,6 +9,7 @@
 import { phaseName, type DuelState } from '../engine/state.ts';
 import { LocalCore, SYSTEM_SCRIPTS, type LocalDeck } from '../core/LocalCore.ts';
 import type { RemoteCore } from '../core/RemoteCore.ts';
+import { parseYdkDeck } from '../data/ydk.ts';
 import { BoardRenderer } from '../render/BoardRenderer.ts';
 import { layoutField } from '../render/field.ts';
 import { drawBoard } from '../render/board.ts';
@@ -988,25 +989,10 @@ export function savedDeckPair(): LocalDeck[] | null {
 }
 
 export function parseYdk(txt: string): LocalDeck[] {
-  const decks: LocalDeck[] = [
-    { main: [], extra: [] },
-    { main: [], extra: [] },
-  ];
-  let zone: 'main' | 'extra' | 'side' = 'main';
-  for (const raw of txt.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    if (line === '!side') {
-      zone = 'side';
-      continue;
-    }
-    if (line.startsWith('!')) continue;
-    const code = Number(line);
-    if (!Number.isFinite(code) || code <= 0) continue;
-    if (zone === 'side') continue;
-    (zone === 'main' ? decks[0]!.main : decks[0]!.extra!).push(code);
-  }
-  return decks;
+  // 파서는 `data/ydk.ts` 한 곳 — 로컬 듀얼은 같은 덱을 양쪽에 복제하고 사이드는 버린다.
+  const parsed = parseYdkDeck(txt);
+  const one: LocalDeck = { main: parsed.main, extra: parsed.extra };
+  return [one, { main: [...parsed.main], extra: [...parsed.extra] }];
 }
 
 /** 카드 DB 에서 쓸만한 기본 덱(몬스터 위주 40장)을 만든다 */
@@ -1027,4 +1013,5 @@ export function defaultDeck(cards: Map<number, Card>): LocalDeck {
   }
   return { main: main.slice(0, 40), extra: [] };
 }
+
 

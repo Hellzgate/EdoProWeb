@@ -317,3 +317,46 @@ node tools/capture-online.mjs ws://127.0.0.1:7010/api/servers/nas/connect CAPTUR
 
 - 실제 **대전**(UPDATE_DECK → HS_READY → DUEL_START → GAME_MSG)은 상대가 필요해 아직 캡처하지 않았다.
 - `getrooms` 응답 스키마는 프록시를 통해 확인 가능(현재 방 0개).
+
+---
+
+## 14. 덱 파서 · 같은 오리진 WS 브리지 (2026-12-03)
+
+### 14.1 `.ydk` 마커 (버그 수정)
+
+EDOPro 실파일은 구역을 **`#main` / `#extra` / `!side`** 로 표시한다(실측: `D:\edopro\deck\Time Wizard 1125.ydk` 2·83·114행).
+이전 구현은 `#...` 을 전부 주석으로 넘겨 **엑스트라가 메인으로 섞였다**(55/0/15 → 40/15/15로 정정).
+파서는 `src/data/ydk.ts` 한 곳이며 로컬 듀얼도 이걸 쓴다. 골든: `test/ydk.test.ts`(4+2).
+
+### 14.2 브라우저 → NAS 서버 경로
+
+브라우저는 **raw TCP를 열 수 없다**. 그래서:
+
+```
+브라우저 ──wss/ws──▶ 클라이언트 nginx /duel-ws/ ──▶ edopro-proxy:7010 ──TCP──▶ NAS Multirole 7911/7914
+   (같은 오리진)                 (edopro-net)              (WS⇄TCP)
+```
+
+| 구성 | 값 |
+|---|---|
+| 프록시 컨테이너 | `edopro-proxy` (`node:22-alpine`, `-p 7010:7010`, `--network edopro-net`) |
+| 클라이언트 nginx | `location /duel-ws/` → `resolver 127.0.0.11` + `edopro-proxy:7010` |
+| 패널 기본값 | `ws(s)://<페이지 호스트>/duel-ws/api/servers/{nas|nas2}/connect` |
+| 서버 선택 | **내 서버** 드롭다운(`nas` 7911 / `nas2` 7914) |
+
+→ 주소를 직접 입력할 필요 없이 **드롭다운 + 접속**이면 된다. `nas`/`nas2`는 미니PC 프록시 설정이 NAS를 가리킨다.
+
+### 14.3 HTTPS(8451) 제약
+
+`https://sw20103.synology.me:8451` 은 **Synology 역프록시가 WebSocket 업그레이드를 넘겨주지 않아** WS 접속이 실패한다
+(HTTP `/duel-ws/healthz` 는 200, WS는 error — 실측).
+→ 지금은 **`http://192.168.0.53:7560/`** 를 쓴다. HTTPS로 쓰려면 DSM 역프록시에서 해당 규칙의 **HTTP/2 비활성** 후 재시도.
+
+### 14.4 검증(실측)
+
+| 항목 | 결과 |
+|---|---|
+| `http://…:7560/duel-ws/healthz` | `{"ok":true}` |
+| `ws://…:7560/duel-ws/api/servers/nas/connect` | `JOIN_GAME` 68B · MR5 · LP 8000 · 240초 |
+| UI E2E(헤드리스, 실제 클릭) | `.ydk` 주입 → 접속 → **방 생성** `방 대기(준비)` · 오류 0 |
+| `wss://…:8451/duel-ws/...` | 실패(역프록시 WS 미지원) |
