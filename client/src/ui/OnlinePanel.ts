@@ -28,6 +28,8 @@ export class OnlinePanel {
   private readonly root: HTMLElement;
   private readonly opts: OnlinePanelOptions;
   private duelHandedOff = false;
+  private readonly baseHost: string;
+  private readonly proxyBase: string;
   private core: RemoteCore | null = null;
   private deck: YdkDeck = EMPTY_DECK;
   private deckName = '';
@@ -36,8 +38,16 @@ export class OnlinePanel {
   constructor(root: HTMLElement, opts: OnlinePanelOptions = {}) {
     this.root = root;
     this.opts = opts;
+    // 기본값은 **이 페이지가 열린 호스트**를 따른다 — 미니PC 프록시(7010) 기준
+    this.baseHost = location.hostname || '127.0.0.1';
+    this.proxyBase = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${this.baseHost}:7010`;
     this.render();
     this.bind();
+    // 기본값: 이 페이지 호스트의 미니PC 프록시(7010)
+    (this.root.querySelector('#ol-url') as HTMLInputElement).value = `${this.proxyBase}/api/servers/nas/connect`;
+    const roomHttp = `${location.protocol === 'https:' ? 'https' : 'http'}://${this.baseHost}:7010/api/servers/nas/rooms`;
+    (this.root.querySelector('#ol-rooms-url') as HTMLInputElement).value = roomHttp;
+    void this.checkProxy();
   }
 
   dispose(): void {
@@ -48,6 +58,13 @@ export class OnlinePanel {
   // ── UI ──────────────────────────────────────────────────
   private render(): void {
     this.root.innerHTML = `
+      <div class="panel" style="margin-bottom:12px;font-size:12.5px;line-height:1.7">
+        <b>사용법</b>
+        <div>① <b>덱</b>에서 <code>.ydk</code> 선택 → 자동으로 읽힘</div>
+        <div>② <b>[접속]</b> — 방 번호 <code>0</code> 이면 새 방, 숫자면 그 방에 참가</div>
+        <div>③ 둘 다 <b>[준비]</b> → 방장이 <b>[방장 시작]</b> · 진행은 <b>로컬 듀얼</b>과 같은 보드</div>
+        <div class="tag" id="ol-proxy">프록시 확인 중…</div>
+      </div>
       <div class="row">
         <span class="tag">서버</span>
         <input id="ol-url" type="text" style="min-width:280px" placeholder="ws://192.168.0.53:7919/" />
@@ -101,20 +118,21 @@ export class OnlinePanel {
   }
 
   private bind(): void {
-    const $ = <T extends HTMLElement>(id: string) => this.root.querySelector(id) as T;
+    const $ = <T extends HTMLElement>(id: string) => this.root.querySelector('#' + id) as T;
     $('ol-connect').addEventListener('click', () => this.connect());
     $('ol-leave').addEventListener('click', () => this.leave());
     $('ol-ready').addEventListener('click', () => this.ready());
     $('ol-start').addEventListener('click', () => this.core?.startDuel());
     $('ol-surrender').addEventListener('click', () => this.core?.surrender());
     $('ol-read').addEventListener('click', () => void this.readDeck());
+    ($('ol-ydk') as HTMLInputElement).addEventListener('change', () => void this.readDeck());
     $('ol-rooms').addEventListener('click', () => void this.refreshRooms());
     $('ol-save-replay').addEventListener('click', () => this.saveReplay());
   }
 
   // ── 동작 ────────────────────────────────────────────────
   private connect(): void {
-    const $ = <T extends HTMLInputElement>(id: string) => this.root.querySelector(id) as T;
+    const $ = <T extends HTMLInputElement>(id: string) => this.root.querySelector('#' + id) as T;
     const url = $('ol-url').value.trim();
     const name = $('ol-name').value.trim() || 'DUELIST';
     const roomText = $('ol-room').value.trim();
@@ -185,6 +203,27 @@ export class OnlinePanel {
       this.set('ol-replay', this.replay ? `${this.replay.length.toLocaleString()}B 캡처됨` : '없음');
     });
     core.on('error', (e) => this.log(`오류: ${e.message}`));
+  }
+
+  /** 미니PC 프록시(7010)가 살아있는지 확인해 사용법 박스에 표시한다. */
+  private async checkProxy(): Promise<void> {
+    const httpBase = this.proxyBase.replace(/^ws/, 'http');
+    try {
+      const r = await fetch(`${httpBase}/healthz`, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = (await r.json()) as { ok?: boolean; connections?: number };
+      this.set('ol-proxy', `프록시 정상 · 연결 ${j.connections ?? 0}개 · ${httpBase}`);
+      this.setColors('ol-proxy', '#9cf0b0');
+    } catch {
+      const https = location.protocol === 'https:';
+      this.set(
+        'ol-proxy',
+        https
+          ? `프록시 응답 없음 — HTTPS 페이지에서는 ws:// 가 차단됩니다. http://${this.baseHost}:7560/ 로 접속하거나 Synology 에 WSS 경로를 추가하세요.`
+          : `프록시 응답 없음 (${httpBase}) — 미니PC edopro-proxy/7010 확인`,
+      );
+      this.setColors('ol-proxy', '#ffb4a8');
+    }
   }
 
   /** 서버 방 목록(프록시의 /api/servers/<id>/rooms)을 읽어 버튼으로 표시한다. */
@@ -309,6 +348,11 @@ export class OnlinePanel {
     if (el) el.textContent = text;
   }
 
+  private setColors(id: string, color: string): void {
+    const el = this.root.querySelector(`#${id}`) as HTMLElement | null;
+    if (el) el.style.color = color;
+  }
+
   private hint(text: string): void {
     this.set('ol-hint', text);
     this.log(text);
@@ -345,6 +389,8 @@ function statusLabel(s: RemoteStatus): string {
 function modeLabel(mode: number): string {
   return ['싱글', '매치', '태그', '릴레이', '임의'][mode] ?? `모드 ${mode}`;
 }
+
+
 
 
 

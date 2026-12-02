@@ -1,0 +1,24 @@
+{
+  "host": "0.0.0.0",
+  "port": 7010,
+  "allowedOrigins": ["*"],
+  "trustProxy": false,
+  "maxConnectionsPerIp": 8,
+  "maxConnections": 200,
+  "servers": [
+    {
+      "id": "nas",
+      "name": "NAS Multirole (7911)",
+      "host": "192.168.0.4",
+      "port": 7911,
+      "roomListUrl": "http://192.168.0.4:7922/api/getrooms"
+    },
+    {
+      "id": "nas2",
+      "name": "NAS Multirole (7914)",
+      "host": "192.168.0.4",
+      "port": 7914,
+      "roomListUrl": "http://192.168.0.4:7922/api/getrooms"
+    }
+  ]
+}
