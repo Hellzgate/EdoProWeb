@@ -49,6 +49,8 @@ export class OnlinePanel {
     this.proxyBase = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${this.baseHost}:7010`;
     this.render();
     this.bind();
+    this.loadSavedDeck();
+    this.hint('덱을 고르고 [접속] → [준비]. 7914는 상대와 같은 방 문자열을 사용하세요.');
     // 기본값: **같은 오리진**의 /duel-ws (nginx 가 미니PC 프록시 7010 으로 중계)
     this.applyServerDefaults('nas2');
     void this.loadBanlists();
@@ -63,117 +65,123 @@ export class OnlinePanel {
   // ── UI ──────────────────────────────────────────────────
   private render(): void {
     this.root.innerHTML = `
-      <div class="panel" style="margin-bottom:12px;font-size:12.5px;line-height:1.7">
-        <b>사용법</b>
-        <div>① <b>덱</b>에서 <code>.ydk</code> 선택 → 자동으로 읽힘</div>
-        <div>② <b>[접속]</b> — 방 번호 <code>0</code> 이면 새 방, 숫자면 그 방에 참가</div>
-        <div>③ 둘 다 <b>[준비]</b> → 방장이 <b>[방장 시작]</b> · 진행은 <b>로컬 듀얼</b>과 같은 보드</div>
-        <div class="tag" id="ol-proxy">프록시 확인 중…</div>
-        <div id="ol-lan-row" style="display:none">
-          <a id="ol-lan" class="tag" style="color:#9cf0b0" target="_top"></a>
-          <span class="tag"> ← HTTPS에서는 Synology가 WS를 막습니다. 이 링크로 열면 바로 됩니다.</span>
-        </div>
-      </div>
-      <div class="row">
-        <span class="tag">내 서버</span>
-        <select id="ol-server" title="프록시 뒤의 EDOPro 서버">
-          <option value="nas2" selected>NAS Multirole (7914 · 프론트)</option>
-          <option value="nas">NAS Multirole (7911 · 직접)</option>
-        </select>
-        <span class="tag">WS 경로</span>
-        <input id="ol-url" type="text" style="min-width:320px" />
-        <span class="tag">이름</span>
-        <input id="ol-name" type="text" style="width:140px" placeholder="DUELIST" />
-        <span class="tag">방 번호</span>
-        <input id="ol-room" type="text" style="width:80px" placeholder="0 = 새 방" />
-        <span class="tag">비밀번호</span>
-        <input id="ol-pass" type="text" style="width:110px" placeholder="(없음)" />
-        <button id="ol-connect" class="primary">접속</button>
-      </div>
-      <details class="panel" id="ol-room-settings" style="margin-bottom:12px">
-        <summary style="cursor:pointer;color:var(--fg2);font-size:12.5px">방 설정 — 7914(프론트)는 방 문자열, 7911(직접)은 HostInfo</summary>
-        <div class="row" style="margin-top:10px">
-          <span class="tag">방 이름</span>
-          <input id="ol-rname" type="text" style="width:120px" placeholder="lobby" />
-          <span class="tag">옵션</span>
-          <input id="ol-opts" type="text" style="width:180px" placeholder="l=4000,t=300,b=3" />
-          <span class="tag">방 문자열</span>
-          <input id="ol-roomstr" type="text" style="width:190px" value="lobby" readonly />
-          <span class="tag" id="ol-roomstr-len">5/19</span>
-        </div>
-        <div class="tag" style="margin-bottom:8px">
-          7914: 위 문자열이 <b>비밀번호 칸 = 방 이름·규칙</b> 입니다(예 <code>duel#1#l=4000</code>). 7911(직접)에서만 아래 값이 적용됩니다.
-        </div>
-        <div class="row">
-          <span class="tag">방 이름(7911)</span>
-          <input id="ol-rname-old" type="text" style="width:180px" placeholder="(자동: 내 이름의 방)" />
-          <span class="tag">금지/제한</span>
-          <select id="ol-lflist" title="서버가 인식하는 금제 해시"></select>
-          <span class="tag">모드</span>
-          <select id="ol-mode">
-            <option value="0" selected>싱글 (1판)</option>
-            <option value="1">매치 (BO3)</option>
-          </select>
-          <span class="tag">시간(초)</span>
-          <input id="ol-time" type="text" style="width:70px" value="240" />
-        </div>
-        <div class="row">
-          <span class="tag">시작 LP</span>
-          <input id="ol-lp" type="text" style="width:80px" value="8000" />
-          <span class="tag">시작 패</span>
-          <input id="ol-hand" type="text" style="width:60px" value="5" />
-          <span class="tag">드로우</span>
-          <input id="ol-draw" type="text" style="width:60px" value="1" />
-          <span class="tag">카드 규칙</span>
-          <select id="ol-rule">
-            <option value="0" selected>OCG</option>
-            <option value="1">TCG</option>
-            <option value="2">OCG+TCG</option>
-            <option value="4">전체</option>
-          </select>
-          <label class="tag"><input id="ol-nocheck" type="checkbox" /> 덱 체크 안 함</label>
-          <label class="tag"><input id="ol-noshuffle" type="checkbox" /> 셔플 안 함</label>
-        </div>
-        <div class="row">
-          <span class="tag">메모</span>
-          <input id="ol-notes" type="text" style="flex:1;min-width:220px" placeholder="방 설명(선택)" />
-        </div>
-      </details>
-      <div class="row">
-        <span class="tag">방 목록</span>
-        <input id="ol-rooms-url" type="text" style="min-width:280px" placeholder="http://127.0.0.1:7010/api/servers/nas/rooms" />
-        <button id="ol-rooms">새로고침</button>
-        <span class="tag" id="ol-rooms-info">—</span>
-      </div>
-      <div class="row" id="ol-rooms-list" style="flex-wrap:wrap;gap:6px"></div>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:14px;align-items:start">
+        <div class="panel">
+          <div class="row" style="margin-bottom:8px">
+            <span class="tag">서버</span>
+            <select id="ol-server" title="프록시 뒤의 EDOPro 서버">
+              <option value="nas2" selected>NAS Multirole (7914 · 프론트)</option>
+              <option value="nas">NAS Multirole (7911 · 직접)</option>
+            </select>
+            <span class="tag">이름</span>
+            <input id="ol-name" type="text" style="width:150px" placeholder="DUELIST" />
+            <span class="tag">비밀번호</span>
+            <input id="ol-pass" type="text" style="width:100px" placeholder="(없음)" />
+            <button id="ol-connect" class="primary">접속</button>
+            <span class="tag" id="ol-proxy">프록시 확인 중…</span>
+          </div>
+          <div class="row" style="margin-bottom:10px">
+            <span class="tag">WS 경로</span>
+            <input id="ol-url" type="text" style="flex:1;min-width:260px" />
+          </div>
 
-      <div class="row">
-        <span class="tag">덱</span>
-        <input id="ol-ydk" type="file" accept=".ydk" />
-        <button id="ol-read">덱 읽기</button>
-        <span class="tag" id="ol-deckinfo">—</span>
-        <button id="ol-ready">준비</button>
-        <button id="ol-start">방장 시작</button>
-        <button id="ol-side">사이드 제출</button>
-        <button id="ol-reconnect">재접속</button>
-        <button id="ol-surrender">항복</button>
-        <button id="ol-leave">나가기</button>
-      </div>
+          <div id="ol-7914">
+            <div class="row">
+              <span class="tag">방 이름</span>
+              <input id="ol-rname" type="text" style="width:130px" placeholder="duel" />
+              <span class="tag">옵션</span>
+              <input id="ol-opts" type="text" style="width:210px" placeholder="l=4000,t=300,b=3" />
+            </div>
+            <div class="row" style="margin-top:4px">
+              <span class="tag">방 문자열</span>
+              <input id="ol-roomstr" type="text" style="width:230px" value="lobby" readonly />
+              <span class="tag" id="ol-roomstr-len">5/19</span>
+              <button id="ol-copy" title="방 문자열 복사">복사</button>
+              <span class="tag">상대도 <b>같은 문자열</b>로 접속해야 같은 방입니다.</span>
+            </div>
+          </div>
 
-      <div class="panel" style="margin-bottom:12px">
-        <div class="kv"><b>상태</b><span id="ol-status">대기</span></div>
-        <div class="kv"><b>방 정보</b><span id="ol-roominfo">—</span></div>
-        <div class="kv"><b>플레이어</b><span id="ol-slots">—</span></div>
-        <div class="kv"><b>관전자</b><span id="ol-watch">0</span></div>
-        <div class="kv"><b>LP (P1 / P2)</b><span id="ol-lp">—</span></div>
-        <div class="kv"><b>턴 / 페이즈</b><span id="ol-turn">—</span></div>
-        <div class="kv"><b>프롬프트</b><span id="ol-prompt">—</span></div>
-        <div class="kv"><b>리플레이</b><span id="ol-replay">—</span></div>
-      </div>
+          <div id="ol-7911" class="hidden">
+            <div class="row">
+              <span class="tag">방 번호</span>
+              <input id="ol-room" type="text" style="width:90px" placeholder="0 = 새 방" />
+              <span class="tag">금제</span>
+              <select id="ol-lflist" title="서버가 인식하는 금제 해시"></select>
+              <span class="tag">모드</span>
+              <select id="ol-mode">
+                <option value="0" selected>싱글 (1판)</option>
+                <option value="1">매치 (BO3)</option>
+              </select>
+              <span class="tag">시간(초)</span>
+              <input id="ol-time" type="text" style="width:70px" value="240" />
+            </div>
+            <div class="row">
+              <span class="tag">시작 LP</span>
+              <input id="ol-lp" type="text" style="width:80px" value="8000" />
+              <span class="tag">시작 패</span>
+              <input id="ol-hand" type="text" style="width:60px" value="5" />
+              <span class="tag">드로우</span>
+              <input id="ol-draw" type="text" style="width:60px" value="1" />
+              <span class="tag">카드 규칙</span>
+              <select id="ol-rule">
+                <option value="0" selected>OCG</option>
+                <option value="1">TCG</option>
+                <option value="2">OCG+TCG</option>
+                <option value="4">전체</option>
+              </select>
+              <label class="tag"><input id="ol-nocheck" type="checkbox" /> 덱 체크 안 함</label>
+              <label class="tag"><input id="ol-noshuffle" type="checkbox" /> 셔플 안 함</label>
+            </div>
+            <div class="row">
+              <span class="tag">방 이름</span>
+              <input id="ol-rname-old" type="text" style="width:180px" placeholder="(자동: 내 이름의 방)" />
+              <span class="tag">메모</span>
+              <input id="ol-notes" type="text" style="flex:1;min-width:200px" placeholder="방 설명(선택)" />
+            </div>
+          </div>
 
-      <div class="row">
-        <button id="ol-save-replay" disabled>리플레이 저장</button>
-        <span class="tag" id="ol-hint">방 번호 0 이면 새 방을 만듭니다. 접속 후 [덱 읽기] → [준비].</span>
+          <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
+            <span class="tag">덱</span>
+            <input id="ol-ydk" type="file" accept=".ydk" />
+            <button id="ol-read">덱 읽기</button>
+            <span class="tag" id="ol-deckinfo">—</span>
+            <button id="ol-godeck">덱 편집기</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button id="ol-ready" class="primary">준비</button>
+            <button id="ol-start">방장 시작</button>
+            <button id="ol-side">사이드 제출</button>
+            <button id="ol-reconnect">재접속</button>
+            <button id="ol-surrender">항복</button>
+            <button id="ol-leave">나가기</button>
+            <button id="ol-save-replay" disabled>리플레이 저장</button>
+          </div>
+          <div class="tag" id="ol-hint" style="margin-top:6px"></div>
+          <div id="ol-lan-row" style="display:none;margin-top:6px">
+            <a id="ol-lan" class="tag" style="color:#9cf0b0" target="_top"></a>
+            <span class="tag"> ← HTTPS에서 WS가 막히면 이 링크로</span>
+          </div>
+        </div>
+
+        <div>
+          <div class="panel" style="margin-bottom:10px">
+            <div class="kv"><b>상태</b><span id="ol-status">대기</span></div>
+            <div class="kv"><b>방 정보</b><span id="ol-roominfo">—</span></div>
+            <div class="kv"><b>플레이어</b><span id="ol-slots">—</span></div>
+            <div class="kv"><b>관전자</b><span id="ol-watch">0</span></div>
+            <div class="kv"><b>LP (P1 / P2)</b><span id="ol-lp">—</span></div>
+            <div class="kv"><b>턴 / 페이즈</b><span id="ol-turn">—</span></div>
+            <div class="kv"><b>프롬프트</b><span id="ol-prompt">—</span></div>
+            <div class="kv"><b>리플레이</b><span id="ol-replay">—</span></div>
+          </div>
+          <div class="row">
+            <span class="tag">방 목록</span>
+            <input id="ol-rooms-url" type="text" style="flex:1;min-width:140px" placeholder=".../api/servers/nas/rooms" />
+            <button id="ol-rooms">새로고침</button>
+            <span class="tag" id="ol-rooms-info">—</span>
+          </div>
+          <div class="row" id="ol-rooms-list" style="flex-wrap:wrap;gap:6px"></div>
+        </div>
       </div>
 
       <div class="panel hidden" id="ol-side-panel" style="margin-bottom:12px">
@@ -202,6 +210,21 @@ export class OnlinePanel {
     $('ol-surrender').addEventListener('click', () => this.core?.surrender());
     $('ol-read').addEventListener('click', () => void this.readDeck());
     ($('ol-ydk') as HTMLInputElement).addEventListener('change', () => void this.readDeck());
+    $('ol-godeck').addEventListener('click', () => {
+      document.querySelector<HTMLButtonElement>('nav .tab[data-tab="deck"]')?.click();
+    });
+    $('ol-server').addEventListener('change', () => {
+      const v = ($('ol-server') as HTMLSelectElement).value;
+      this.applyServerDefaults(v);
+      this.syncServerUi();
+    });
+    $('ol-copy').addEventListener('click', () => {
+      const s = this.composeRoomString();
+      void navigator.clipboard?.writeText(s).then(
+        () => this.hint(`방 문자열 복사됨: ${s}`),
+        () => this.hint(`복사 실패 — 직접 선택하세요: ${s}`),
+      );
+    });
     $('ol-rooms').addEventListener('click', () => void this.refreshRooms());
     $('ol-save-replay').addEventListener('click', () => this.saveReplay());
     $('ol-side-submit').addEventListener('click', () => this.commitSide());
@@ -213,6 +236,15 @@ export class OnlinePanel {
       this.root.querySelector('#' + id)?.addEventListener('input', () => this.composeRoomString());
     }
     this.composeRoomString();
+    this.syncServerUi();
+  }
+
+  /** 7914/7911 에 따라 입력칸을 바꾼다(엉뚱한 칸에 값을 넣고 헤매지 않게) */
+  private syncServerUi(): void {
+    const sel = this.root.querySelector('#ol-server') as HTMLSelectElement | null;
+    const on14 = (sel?.value ?? 'nas2') === 'nas2';
+    (this.root.querySelector('#ol-7914') as HTMLElement | null)?.classList.toggle('hidden', !on14);
+    (this.root.querySelector('#ol-7911') as HTMLElement | null)?.classList.toggle('hidden', on14);
   }
 
   // ── 동작 ────────────────────────────────────────────────
@@ -365,6 +397,7 @@ export class OnlinePanel {
     const httpBase = `${location.protocol === 'https:' ? 'https' : 'http'}://${location.host || `${this.baseHost}:7560`}`;
     (this.root.querySelector('#ol-url') as HTMLInputElement).value = `${wsBase}/duel-ws/api/servers/${server}/connect`;
     (this.root.querySelector('#ol-rooms-url') as HTMLInputElement).value = `${httpBase}/duel-ws/api/servers/${server}/rooms`;
+    this.syncServerUi();
   }
 
   /** 7914 프론트용 방 문자열 — `이름[#비번][#옵션]` (빈 값이면 lobby). 최대 19 UTF-16. */
@@ -620,7 +653,11 @@ export class OnlinePanel {
     this.core?.leave();
     this.core?.dispose();
     this.core = null;
+    this.duelHandedOff = false;
+    this.closeSide();
     this.set('ol-status', '종료');
+    this.set('ol-slots', '—');
+    this.log('방에서 나갔습니다.');
   }
 
   private ready(): void {
@@ -646,8 +683,22 @@ export class OnlinePanel {
     this.log(`덱: ${file.name} · ${deckSummary(this.deck)}`);
   }
 
-  private saveReplay(): void {
-    if (!this.replay) return;
+  /** 덱 편집기에서 저장한 덱을 그대로 가져온다(온라인 탭을 처음 열 때). */
+  private loadSavedDeck(): void {
+    try {
+      const j = JSON.parse(localStorage.getItem('edopro.deck') ?? 'null') as YdkDeck | null;
+      if (!j || !Array.isArray(j.main) || !j.main.length) return;
+      this.deck = { main: j.main, extra: j.extra ?? [], side: j.side ?? [] };
+      const name = localStorage.getItem('edopro.deck.name') || '저장된 덱';
+      this.deckName = name;
+      this.set('ol-deckinfo', `${name} · ${deckSummary(this.deck)}`);
+      this.log(`저장된 덱 불러옴 · ${deckSummary(this.deck)}`);
+    } catch {
+      /* 손상된 값 무시 */
+    }
+  }
+
+  private saveReplay(): void {    if (!this.replay) return;
     const blob = new Blob([this.replay as BlobPart], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

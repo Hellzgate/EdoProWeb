@@ -122,34 +122,37 @@ export function displayDesc(c: Card, lang: 'ko' | 'en'): string {
 
 /**
  * 검색: **ID / 이름 / 효과 설명(키워드)** 을 모두 본다.
- * "묘지", "특수 소환", "드래곤" 같은 단어로도 결과가 나온다.
+ * 결과는 **이름 정확 → 이름 시작 → 이름 포함 → ID → 효과 설명** 순으로 정렬한다.
+ * (설명만 맞는 카드가 먼저 나오면 "블랙 매지션"을 찾을 때 엉뚱한 카드가 1번이 된다)
  */
 export function search(cards: Card[], q: string, o: SearchOpts = {}): Card[] {
   const s = q.trim().toLowerCase();
-  const out: Card[] = [];
   const limit = o.limit ?? 400;
   let typeMask = 0;
   if (s) for (const [re, bit] of TYPE_WORDS) if (re.test(s)) typeMask |= bit;
 
-  for (const c of cards) {
+  const scored: Array<{ c: Card; rank: number; i: number }> = [];
+  for (let i = 0; i < cards.length; i++) {
+    const c = cards[i]!;
     if (o.translatedOnly && !c.hasKo) continue;
     if (o.kind === 'monster' && !isMonster(c)) continue;
     if (o.kind === 'spell' && (c.type & TYPE.SPELL) === 0) continue;
     if (o.kind === 'trap' && (c.type & TYPE.TRAP) === 0) continue;
     if (typeMask && (c.type & typeMask) === 0) continue;
 
-    if (!s) {
-      out.push(c);
-    } else if (
-      c.id.toString().startsWith(s) ||
-      c.name.toLowerCase().includes(s) ||
-      c.nameEn.toLowerCase().includes(s) ||
-      c.desc.toLowerCase().includes(s) ||
-      c.descEn.toLowerCase().includes(s)
-    ) {
-      out.push(c);
+    let rank = 0;
+    if (s) {
+      const ko = c.name.toLowerCase();
+      const en = c.nameEn.toLowerCase();
+      if (ko === s || en === s) rank = 0;
+      else if (ko.startsWith(s) || en.startsWith(s)) rank = 1;
+      else if (ko.includes(s) || en.includes(s)) rank = 2;
+      else if (c.id.toString().startsWith(s)) rank = 3;
+      else if (c.desc.toLowerCase().includes(s) || c.descEn.toLowerCase().includes(s)) rank = 4;
+      else continue;
     }
-    if (out.length >= limit) break;
+    scored.push({ c, rank, i });
   }
-  return out;
+  scored.sort((a, b) => a.rank - b.rank || a.i - b.i);
+  return scored.slice(0, limit).map((x) => x.c);
 }

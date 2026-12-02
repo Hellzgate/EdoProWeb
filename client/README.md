@@ -1,6 +1,8 @@
 # EDOPro Web — 새 클라이언트 (DESIGN-V2)
 
-[`docs/DESIGN-V2.md`](../docs/DESIGN-V2.md) 구현. **P0·P1 완료**, P2~P5 진행 중.
+[`docs/DESIGN-V2.md`](../docs/DESIGN-V2.md) 구현. **P0~P4 완료**, P5 진행 중.
+
+> 운영/배포: [`../docs/DEPLOY.md`](../docs/DEPLOY.md) · 온라인 프로토콜: [`../docs/ONLINE-DUEL.md`](../docs/ONLINE-DUEL.md) · 현재 상태: [`../docs/STATE.md`](../docs/STATE.md)
 
 ## 단계 현황
 
@@ -8,24 +10,28 @@
 |---|---|---|
 | **P0** | `.yrpX` 파서 · MSG 95종 · 결정적 상태기계 · 전량 검증 · 골든 테스트 | ✅ **완료** |
 | **P1** | `ICore` 계약 · `ReplayCore`(스냅샷/되감기) · **WebGL2 2.5D 보드** · 2D 텍스트 오버레이 · PWA 셸 | ✅ **완료** |
-| P2 | `LocalCore` — ocgcore WASM(Worker) → 퍼즐/핸드테스트 | ⏳ 골격만(`ICore` 준수) |
-| P3 | `RemoteCore` — WS(멀티롤 Gateway) → 방/대전/관전 | ⏳ 골격만 |
-| P4 | 덱 편집기(25k 가상 리스트) + **사이드 모드** | ⏳ cdb 파이프라인 필요 |
-| P5 | 모바일 PWA(manifest·SW·반응형) · Tauri · 게임패드 | 🟡 **PWA 셸 완료** / 나머지 ⏳ |
+| **P2** | `LocalCore` — ocgcore WASM · 로컬 듀얼 · AI/자동 · 리플레이 저장 | ✅ **완료** |
+| **P3** | `RemoteCore` — 7914/7911 · 방/대전/사이드 · P2 시점 보드 | ✅ **완료** (2인 실측) |
+| **P4** | 덱 편집기(검색·가져오기/내보내기·3장 제한·미리보기) + 사이드 교환 | ✅ **완료** |
+| **P5** | 모바일 PWA(manifest·SW·반응형) · Tauri · 게임패드 | 🟡 **PWA 셸** / 나머지 ⏳ |
 
 ## 실행
 
 ```bash
 npm install
 
-# 전량 검증 (합격선: 잔여 0B, 실패 0)
-npm run scan                 # 기본 D:/edopro/replay
-
-# 브라우저 뷰어
-npm run export -- "<리플레이.yrpX>" out.json   # 브라우저 LZMA 불필요
-npm run dev                  # http://localhost:5173 → out.json 열기
-
+# 검증
 npm test && npm run typecheck && npm run build
+
+# 개발 서버
+npm run dev                  # http://localhost:5173
+
+# 배포(미니PC Docker)
+#   → ../docs/DEPLOY.md (dist + server/api.py + nginx.conf 를 함께 올린다)
+```
+
+리플레이는 `.yrpX` 를 **그대로** 열 수 있다(`POST /api/replay/decode` 가 raw LZMA1 해제).
+API 가 없는 환경에서만 `npm run export -- "<파일>" out.json` 으로 변환한다.
 ```
 
 ## 구조

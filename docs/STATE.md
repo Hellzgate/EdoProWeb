@@ -1,7 +1,37 @@
 # EDOPro Web — 현재 상태 / 다음 작업 (인수인계)
 
-> 새 세션은 **이 파일만 읽고** 이어서 시작한다. (2026-11-17 기준 · 배포 `edopro-client:0.7.8`)
-> 최신 커밋: `2bda383`(LocalCore) 이후 → 이번 작업분 커밋 예정.
+> 새 세션은 **이 파일만 읽고** 이어서 시작한다. (2026-12-03 기준 · 배포 `edopro-client:0.14.5`)
+
+## 0. 2026-12-03 — 온라인 실제 대전 + 나머지 탭 정리 (현재)
+
+| 항목 | 내용 |
+|---|---|
+| 배포 | `edopro-client:0.14.5` · http://192.168.0.53:7560/ · https://sw20103.synology.me:8451/ |
+| 온라인 | **두 사람이 실제로 한 판**: 방(7914) → 덱 → 준비 → RPS → 선공/후공 → 보드/P2 미러 → 프롬프트 응답 → 턴 진행(4턴+) |
+| 봇 | `bot` 방에서 47회 응답 · 3턴 진행 확인(체인/소환/엔드) |
+| 핵심 수정 | ① 코어 자리 = `MSG_START` playertype(선공=0), 방 자리 아님 ② RPS 1..3 (0은 서버가 무시) ③ `SELECT_CHAIN` 23B(loc_info) ④ 배선을 카드DB 로드보다 먼저 ⑤ `MSG_START` 마다 필드 초기화 |
+| 보드 | P2 시점 상/하 미러(`mirrorField`) · 손패 앞면/마함 뒷면 자리 기준 · 빈 존 격자 · 다크 테이블 |
+| 효과 문구 | `effectstrings.json`(desc→`texts.str`) — 체인/옵션/효과YN 에 실제 문구 표시 |
+| 사이드 | BO3 `CHANGE_SIDE` → 편집기(메인/엑덱/사이드) → `UPDATE_DECK` + `HS_READY` |
+| 리플레이 | **`.yrpX` 직접 열기** — `POST /api/replay/decode`(raw LZMA1, Python) + 끌어다 놓기. `.json` 도 지원 |
+| 덱 편집 | `.ydk` 가져오기 · 이름/ID/효과 검색(순위) · 3장 제한 · 미리보기 · 정규화 그룹 · 검증 · 온라인 연동(localStorage) |
+| 데이터 | 카드 DB 검색(22,695) + 상세 + **Lua 소스 보기** + 동기화 상태 |
+| 로컬 듀얼 | 스크립트 15,643(공식 12,743+확장) · RETRY 0 · 7턴+ 진행 확인 |
+| 테스트 | `npm test` **53** · typecheck 0 · 도구 `ui-two-client`/`ui-bot-test`/`ui-tabs-test`/`ui-local-test`/`ui-shot` |
+
+### 데이터 준비(중요)
+
+`/data/script/edopro-base` 에 **EDOPro 공식 스크립트 12,743개**를 넣고 `index.json` 을 다시 만들었다
+(우선순위 `delta-bagooska` → `expansions-2` → `edopro-base`). 이 작업은 볼륨(root 소유)이라
+`docker cp` + 컨테이너 안 `python3` 로 했다. 재현: `docs/DEPLOY.md` §3.
+
+### 남은 것
+
+- WindBot(raisemoon) 이 체인에서 자기 카드에 체인하려다 막혀 한 턴이 길다(봇 규칙).
+- 7914 방 옵션의 **커스텀 금제** 키 미확인(`ocg`/`tcg` 만).
+- 관전자 UI(보드까지는 동작, 응답은 안 함), 재접속 복원 자동 테스트.
+- 리플레이 재생 중 카드 확대/턴 점프 UI(현재 재생·스텝·슬라이더).
+
 
 ## 0. 2026-12-02 — 배포(미니PC Docker) 완료
 

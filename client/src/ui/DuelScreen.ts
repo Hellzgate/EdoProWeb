@@ -485,6 +485,14 @@ export class DuelScreen {
    * (cards.json 이 커서 로드에 수 초 걸리는데, 그 사이 도착한 프롬프트를 놓치면 턴이 멈춘다)
    */
   async attachRemote(core: RemoteCore): Promise<void> {
+    // 이전 방의 소켓이 남아 있으면 서버에 유령 세션이 된다 — 먼저 나간다
+    if (this.remote && this.remote !== core) {
+      try {
+        this.remote.leave();
+      } catch {
+        /* 이미 닫힘 */
+      }
+    }
     this.stop();
     this.remote = core;
     this.myPlayer = core.selfIndex === 1 ? 1 : 0;
@@ -518,7 +526,9 @@ export class DuelScreen {
     });
     core.on('error', (e) => this.pushLog(`오류: ${e.message}`));
     core.onRoom(() => {
-      if (this.remote === core) this.renderStatus();
+      if (this.remote !== core) return;
+      this.renderStatus();
+      if (core.roomState.status === 'closed') this.pushLog('방이 닫혔습니다 — [중지] 로 보드에서 나가세요');
     });
     // ⚠ 값은 EDOPro 규약(1=가위, 2=바위, 3=보). 0 을 보내면 서버가 무시해 RPS 가 멈춘다.
     const askRps = (): void =>

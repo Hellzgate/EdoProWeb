@@ -484,7 +484,8 @@ export function autoChoice(p: Prompt, ctx?: AutoContext): Uint8Array {
       return encodeCards(range(p.min || 1), p.cancelable && p.min === 0);
     case 'unselect':
       if (p.select.length) return encodeUnselect(0, 0);
-      if (p.unselect.length) return encodeUnselect(1, 0);
+      // 해제 응답의 index 는 **select + unselect 를 합친 배열** 기준이다
+      if (p.unselect.length) return encodeUnselect(1, p.select.length);
       return encodeUnselect(-1, 0);
     case 'chain':
       if (p.forced) return encodeIndex(0);

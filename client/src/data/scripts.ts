@@ -38,8 +38,7 @@ export class ScriptCache {
   }
 
   /** 동기 콜백 — 캐시에 있으면 즉시 반환 */
-  get(name: string): string | null {
-    const hit = this.loaded.get(name);
+  get(name: string): string | null {    const hit = this.loaded.get(name);
     if (hit !== undefined) return hit;
     if (this.index.has(name)) {
       // 아직 안 받음: 백그라운드로 받아 둔다(다음 호출부터 사용)
@@ -47,6 +46,20 @@ export class ScriptCache {
     }
     this.missing.add(name);
     return null;
+  }
+
+  /** UI 용 — 캐시/인덱스에 있는지 */
+  has(name: string): boolean {
+    return this.index.has(name);
+  }
+
+  /** UI 용 — 없으면 기다렸다가 소스를 준다(ocgcore 콜백과 달리 async). */
+  async fetch(name: string): Promise<string | null> {
+    const hit = this.loaded.get(name);
+    if (hit !== undefined) return hit;
+    if (!this.index.has(name)) return null;
+    await this.prefetch(name);
+    return this.loaded.get(name) ?? null;
   }
 
   /** 덱의 카드 스크립트 + 시스템 스크립트를 미리 받는다 */

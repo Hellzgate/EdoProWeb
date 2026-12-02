@@ -3,7 +3,7 @@
 //   node tools/ui-two-client.mjs [url] [seconds] [deckPath]
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 const url = process.argv[2] ?? 'https://sw20103.synology.me:8451/#online';
 const totalSec = Number(process.argv[3] ?? 90);
@@ -45,6 +45,7 @@ class Page {
     await this.send('Runtime.enable');
     await this.send('Page.enable');
     await this.send('Log.enable');
+    await this.send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 1000, deviceScaleFactor: 1, mobile: false });
   }
   send(method, params = {}) {
     return new Promise((res) => { const id = ++this.id; this.pending.set(id, res); this.ws.send(JSON.stringify({ id, method, params })); });
@@ -137,6 +138,11 @@ try {
   }
   console.log('ANSWERS', JSON.stringify(answers));
   console.log('ERRORS A', JSON.stringify(A.errors), 'B', JSON.stringify(B.errors));
+  for (const [p, tag] of [[A, '2p-a'], [B, '2p-b']]) {
+    const r = await p.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(`D:\\rea-out\\edopro-web\\shots\\${tag}.png`, Buffer.from(r.result.data, 'base64'));
+    console.log('shot', tag);
+  }
   await A.send('Page.navigate', { url: 'about:blank' });
   await B.send('Page.navigate', { url: 'about:blank' });
   await delay(300);
@@ -144,4 +150,5 @@ try {
   A.close();
   B.close();
 }
+
 

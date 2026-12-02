@@ -2,11 +2,11 @@
  * 뷰어 — ICore(ReplayCore) + WebGL2 필드(표준 배치) + 2D 텍스트 오버레이 + 덱 편집 탭.
  * 필드 좌표는 render/field.ts 가 단일 소스(docs/YGO-FIELD-LAYOUT.md).
  */
-import { parseYrpx, type ReplayPacket } from './engine/yrpx.ts';
 import { phaseName, type DuelState } from './engine/state.ts';
+import type { ReplayPacket } from './engine/yrpx.ts';
 import { ReplayCore } from './core/ReplayCore.ts';
 import { BoardRenderer } from './render/BoardRenderer.ts';
-import { layoutField } from './render/field.ts';
+import { layoutField, mirrorField } from './render/field.ts';
 import { drawBoard } from './render/board.ts';
 import { onAssetLoad } from './render/assets.ts';
 import { DeckEditor } from './ui/DeckEditor.ts';
@@ -40,8 +40,10 @@ let timer: number | null = null;
 let speed = 20;
 
 function stageSize(): { w: number; h: number } {
-  const w = Math.max(380, $('stage').clientWidth);
-  return { w, h: Math.round(Math.min(900, Math.max(440, w * 0.8))) };
+  const el = $('stage');
+  const w = Math.max(380, el.clientWidth);
+  const avail = window.innerHeight - el.getBoundingClientRect().top - 18;
+  return { w, h: Math.round(Math.max(380, Math.min(900, w * 0.8, Math.max(400, avail)))) };
 }
 
 function setup(): void {
@@ -67,13 +69,15 @@ function resize(): void {
 function draw(): void {
   if (!fx) return;
   const { w, h } = stageSize();
-  const layout = layoutField(w, h);
+  const self = state && (state.me === 0 || state.me === 1) ? state.me : 0;
+  const base = layoutField(w, h);
+  const layout = self === 1 ? mirrorField(base) : base;
   gl.draw([]);
 
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   fx.save();
   fx.scale(dpr, dpr);
-  drawBoard(fx, w, h, layout, state, { names });
+  drawBoard(fx, w, h, layout, state, { names, self });
   fx.restore();
 }
 
@@ -105,14 +109,26 @@ async function load(files: FileList | null): Promise<void> {
       const j = JSON.parse(await f.text()) as ReplayJson;
       packets = j.packets.map(([m, b]) => ({ message: m, data: b64ToU8(b) }));
       nm = j.names;
+    } else if (/\.yrp/i.test(f.name)) {
+      // .yrpX 는 raw LZMA1 — 브라우저 대신 서버 API(/api/replay/decode)가 풀어 JSON 으로 준다
+      const res = await fetch('/api/replay/decode', {
+        method: 'POST',
+        headers: { 'X-Filename': encodeURIComponent(f.name) },
+        body: new Uint8Array(await f.arrayBuffer()),
+      });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(j.error || `HTTP ${res.status}`);
+      }
+      const j = (await res.json()) as ReplayJson;
+      packets = j.packets.map(([m, b]) => ({ message: m, data: b64ToU8(b) }));
+      nm = j.names;
     } else {
-      const r = parseYrpx(new Uint8Array(await f.arrayBuffer()));
-      packets = r.packets;
-      nm = r.names;
+      throw new Error('지원하지 않는 파일입니다 (.yrpX / .json)');
     }
   } catch (e) {
-    setName('hint', /해제기|LZMA/i.test((e as Error).message)
-      ? '압축 리플레이는 `npm run export -- "<파일>" out.json` 으로 변환해 여세요'
+    setName('hint', /해제기|LZMA|API/i.test((e as Error).message)
+      ? `${f.name}: ${(e as Error).message} — 리플레이 해제 API(/api/replay/decode) 확인`
       : `${f.name}: ${(e as Error).message}`);
     return;
   }
@@ -154,7 +170,7 @@ function togglePlay(): void {
 function boot(): void {
   setup();
   onAssetLoad(() => draw());
-  setName('hint', '리플레이(.json) 를 선택하세요');
+  setName('hint', '리플레이(.yrpX / .json)를 선택하거나 화면에 끌어다 놓으세요');
 
   let deck: DeckEditor | null = null;
   let data: DataPanel | null = null;
@@ -200,6 +216,24 @@ function boot(): void {
 
   $('load').addEventListener('click', () => load($<HTMLInputElement>('file').files));
   $<HTMLInputElement>('file').addEventListener('change', (e) => load((e.target as HTMLInputElement).files));
+  // 끌어다 놓기 — .yrpX 를 바로 열 수 있다
+  const drop = $('stage');
+  for (const ev of ['dragenter', 'dragover'] as const) {
+    drop.addEventListener(ev, (e) => {
+      e.preventDefault();
+      drop.style.outline = '2px solid rgba(232,200,122,0.55)';
+    });
+  }
+  for (const ev of ['dragleave', 'drop'] as const) {
+    drop.addEventListener(ev, (e) => {
+      e.preventDefault();
+      drop.style.outline = '';
+    });
+  }
+  drop.addEventListener('drop', (e) => {
+    const fl = (e as DragEvent).dataTransfer?.files ?? null;
+    void load(fl);
+  });
   $('play').addEventListener('click', togglePlay);
   $('step').addEventListener('click', () => core?.step());
   $('back').addEventListener('click', () => core?.seek((core?.cursor ?? 0) - 1));
