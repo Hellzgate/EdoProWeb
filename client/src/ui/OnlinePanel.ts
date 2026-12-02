@@ -90,7 +90,7 @@ export class OnlinePanel {
               <span class="tag">방 이름</span>
               <input id="ol-rname" type="text" style="width:130px" placeholder="duel" />
               <span class="tag">옵션</span>
-              <input id="ol-opts" type="text" style="width:210px" placeholder="l=4000,t=300,b=3" />
+              <input id="ol-opts" type="text" style="width:210px" value="b=1" placeholder="l=4000,t=300,b=3" />
             </div>
             <div class="row" style="margin-top:4px">
               <span class="tag">방 문자열</span>
@@ -108,6 +108,7 @@ export class OnlinePanel {
               <button data-opt="t=300">시간 300</button>
               <button data-opt="ocg">OCG</button>
               <button data-opt="tcg">TCG</button>
+              <button data-opt="n">금제 N/A</button>
             </div>
           </div>
 
@@ -284,21 +285,20 @@ export class OnlinePanel {
     this.syncServerUi();
   }
 
-  /** 빠른 설정 — 옵션 문자열에서 같은 키를 교체한다(ocg/tcg 는 상호 배타). */
+  /** 빠른 설정 — 짧은 키(l/t/b/…) 별로 교체한다. `ocg`/`tcg` 는 서로 배타. */
   private applyRoomOption(opt: string): void {
     if (!opt) return;
     const el = this.root.querySelector('#ol-opts') as HTMLInputElement | null;
     if (!el) return;
-    const [key, value] = opt.split('=', 2);
-    const flag = value === undefined;
+    const bare = !opt.includes('=');
+    const key = opt.split('=', 1)[0];
     const parts = el.value
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .filter((s) => {
-        const k = s.split('=', 1)[0];
-        if (flag) return !(k === 'ocg' || k === 'tcg' || k === key);
-        return k !== key;
+        if (bare && (s === 'ocg' || s === 'tcg')) return false; // 모드 토큰 교체
+        return s.split('=', 1)[0] !== key && s !== opt;
       });
     parts.push(opt);
     el.value = parts.join(',');
@@ -472,10 +472,11 @@ export class OnlinePanel {
     const name = val("ol-rname");
     const pass = val("ol-pass");
     const opts = val("ol-opts");
-    let s = name;
-    if (pass || opts) s += "#" + pass;
+    // 이름이 비어도 옵션/비밀번호가 있으면 'lobby' 를 이름으로 쓴다.
+    // 비밀번호가 없으면 빈 칸을 만들지 않는다(`name#opts` — 프론트 파서가 옵션으로 읽는다).
+    let s = name || "lobby";
+    if (pass) s += "#" + pass;
     if (opts) s += "#" + opts;
-    if (!s) s = "lobby";
     const out = this.root.querySelector("#ol-roomstr") as HTMLInputElement | null;
     if (out) out.value = s;
     const len = this.root.querySelector("#ol-roomstr-len") as HTMLElement | null;
