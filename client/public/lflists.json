@@ -1,0 +1,53 @@
+{
+ "generatedAt": "2026-12-02T15:39:56.606Z",
+ "banlists": [
+  {
+   "name": "2026.10 TCG",
+   "file": "lflists/lflists__0TCG.lflist.conf",
+   "hash": 390338427,
+   "summary": "금지 158 · 제한 94 · 준제한 7"
+  },
+  {
+   "name": "2005.4 GOAT",
+   "file": "lflists/lflists__GOAT.lflist.conf",
+   "hash": 1839124933,
+   "summary": "금지 19 · 제한 43 · 준제한 15"
+  },
+  {
+   "name": "2026.10 OCG",
+   "file": "lflists/lflists__OCG.lflist.conf",
+   "hash": 2339040474,
+   "summary": "금지 95 · 제한 95 · 준제한 13"
+  },
+  {
+   "name": "2026.10.01 Rush Prereleases",
+   "file": "lflists/lflists__Rush-Prerelease.lflist.conf",
+   "hash": 2874688060,
+   "summary": "금지 3 · 제한 19 · 준제한 23"
+  },
+  {
+   "name": "2026.10.01 Rush Duel",
+   "file": "lflists/lflists__Rush.lflist.conf",
+   "hash": 1408620015,
+   "summary": "금지 3 · 제한 19 · 준제한 23"
+  },
+  {
+   "name": "2025.07 Speed Duel",
+   "file": "lflists/lflists__Speed.lflist.conf",
+   "hash": 1655153069,
+   "summary": "금지 1 · 제한 10 · 준제한 14"
+  },
+  {
+   "name": "2026.10 Traditional",
+   "file": "lflists/lflists__Traditional.lflist.conf",
+   "hash": 1328109994,
+   "summary": "금지 0 · 제한 252 · 준제한 7"
+  },
+  {
+   "name": "2026.10 Worlds",
+   "file": "lflists/lflists__World.lflist.conf",
+   "hash": 2815979962,
+   "summary": "금지 173 · 제한 118 · 준제한 16"
+  }
+ ]
+}

@@ -46,7 +46,8 @@ export class OnlinePanel {
     this.render();
     this.bind();
     // 기본값: **같은 오리진**의 /duel-ws (nginx 가 미니PC 프록시 7010 으로 중계)
-    this.applyServerDefaults('nas');
+    this.applyServerDefaults('nas2');
+    void this.loadBanlists();
     void this.checkProxy();
   }
 
@@ -72,8 +73,8 @@ export class OnlinePanel {
       <div class="row">
         <span class="tag">내 서버</span>
         <select id="ol-server" title="프록시 뒤의 EDOPro 서버">
-          <option value="nas">NAS Multirole (7911)</option>
-          <option value="nas2">NAS Multirole (7914)</option>
+          <option value="nas2" selected>NAS Multirole (7914 · 프론트)</option>
+          <option value="nas">NAS Multirole (7911 · 직접)</option>
         </select>
         <span class="tag">WS 경로</span>
         <input id="ol-url" type="text" style="min-width:320px" />
@@ -85,6 +86,55 @@ export class OnlinePanel {
         <input id="ol-pass" type="text" style="width:110px" placeholder="(없음)" />
         <button id="ol-connect" class="primary">접속</button>
       </div>
+      <details class="panel" id="ol-room-settings" style="margin-bottom:12px">
+        <summary style="cursor:pointer;color:var(--fg2);font-size:12.5px">방 설정 — 7914(프론트)는 방 문자열, 7911(직접)은 HostInfo</summary>
+        <div class="row" style="margin-top:10px">
+          <span class="tag">방 이름</span>
+          <input id="ol-rname" type="text" style="width:120px" placeholder="lobby" />
+          <span class="tag">옵션</span>
+          <input id="ol-opts" type="text" style="width:180px" placeholder="l=4000,t=300,b=3" />
+          <span class="tag">방 문자열</span>
+          <input id="ol-roomstr" type="text" style="width:190px" value="lobby" readonly />
+          <span class="tag" id="ol-roomstr-len">5/19</span>
+        </div>
+        <div class="tag" style="margin-bottom:8px">
+          7914: 위 문자열이 <b>비밀번호 칸 = 방 이름·규칙</b> 입니다(예 <code>duel#1#l=4000</code>). 7911(직접)에서만 아래 값이 적용됩니다.
+        </div>
+        <div class="row">
+          <span class="tag">방 이름(7911)</span>
+          <input id="ol-rname-old" type="text" style="width:180px" placeholder="(자동: 내 이름의 방)" />
+          <span class="tag">금지/제한</span>
+          <select id="ol-lflist" title="서버가 인식하는 금제 해시"></select>
+          <span class="tag">모드</span>
+          <select id="ol-mode">
+            <option value="0" selected>싱글 (1판)</option>
+            <option value="1">매치 (BO3)</option>
+          </select>
+          <span class="tag">시간(초)</span>
+          <input id="ol-time" type="text" style="width:70px" value="240" />
+        </div>
+        <div class="row">
+          <span class="tag">시작 LP</span>
+          <input id="ol-lp" type="text" style="width:80px" value="8000" />
+          <span class="tag">시작 패</span>
+          <input id="ol-hand" type="text" style="width:60px" value="5" />
+          <span class="tag">드로우</span>
+          <input id="ol-draw" type="text" style="width:60px" value="1" />
+          <span class="tag">카드 규칙</span>
+          <select id="ol-rule">
+            <option value="0" selected>OCG</option>
+            <option value="1">TCG</option>
+            <option value="2">OCG+TCG</option>
+            <option value="4">전체</option>
+          </select>
+          <label class="tag"><input id="ol-nocheck" type="checkbox" /> 덱 체크 안 함</label>
+          <label class="tag"><input id="ol-noshuffle" type="checkbox" /> 셔플 안 함</label>
+        </div>
+        <div class="row">
+          <span class="tag">메모</span>
+          <input id="ol-notes" type="text" style="flex:1;min-width:220px" placeholder="방 설명(선택)" />
+        </div>
+      </details>
       <div class="row">
         <span class="tag">방 목록</span>
         <input id="ol-rooms-url" type="text" style="min-width:280px" placeholder="http://127.0.0.1:7010/api/servers/nas/rooms" />
@@ -137,6 +187,10 @@ export class OnlinePanel {
     ($('ol-ydk') as HTMLInputElement).addEventListener('change', () => void this.readDeck());
     $('ol-rooms').addEventListener('click', () => void this.refreshRooms());
     $('ol-save-replay').addEventListener('click', () => this.saveReplay());
+    for (const id of ['ol-rname', 'ol-pass', 'ol-opts']) {
+      this.root.querySelector('#' + id)?.addEventListener('input', () => this.composeRoomString());
+    }
+    this.composeRoomString();
   }
 
   // ── 동작 ────────────────────────────────────────────────
@@ -163,6 +217,25 @@ export class OnlinePanel {
     this.dispose();
     this.log(`접속: ${url} · ${name}${roomText && roomText !== '0' ? ` · 방 ${roomText}` : ' · 새 방'}`);
 
+    // 7914(프론트): **방 문자열**을 비밀번호 칸으로 보내 JOIN. 방은 먼저 들어온 사람이 만든다.
+    const serverId = (this.root.querySelector('#ol-server') as HTMLSelectElement | null)?.value ?? 'nas2';
+    if (serverId === 'nas2') {
+      const roomString = this.composeRoomString();
+      if (roomString.length > 19) {
+        this.hint('방 문자열이 19자를 넘습니다 — 7914의 비밀번호 칸 제한입니다.');
+        return;
+      }
+      try {
+        this.core = RemoteCore.connect({ url, name, deck: this.deck, gameId: 0, password: roomString });
+      } catch (err) {
+        this.hint(`접속 실패: ${String(err)}`);
+        return;
+      }
+      this.log(`7914 프론트 · 방 "${roomString}"`);
+      this.wireOnline(this.core);
+      return;
+    }
+
     const roomId = Number(roomText);
     try {
       this.core = RemoteCore.connect({
@@ -173,7 +246,26 @@ export class OnlinePanel {
         password,
         create:
           !Number.isFinite(roomId) || roomId <= 0
-            ? { host: defaultHostInfo({ mode: 0, bestOf: 1, timeLimit: 240 }), name: `${name}의 방`, password }
+            ? (() => {
+                const s = this.readRoomSettings();
+                return {
+                  host: defaultHostInfo({
+                    mode: s.mode,
+                    bestOf: s.mode === 1 ? 3 : 1,
+                    timeLimit: s.time,
+                    startLp: s.lp,
+                    startHand: s.hand,
+                    drawCount: s.draw,
+                    rule: s.rule,
+                    lflist: s.lflist,
+                    noCheckDeckContent: s.noCheck,
+                    noShuffleDeck: s.noShuffle,
+                  }),
+                  name: s.name || `${name}의 방`,
+                  password,
+                  notes: s.notes,
+                };
+              })()
             : undefined,
       });
     } catch (err) {
@@ -181,7 +273,11 @@ export class OnlinePanel {
       return;
     }
 
-    const core = this.core;
+    this.wireOnline(this.core);
+  }
+
+  /** 접속 직후 공통 배선 — 방/채팅/상태/프롬프트/종료/오류 */
+  private wireOnline(core: RemoteCore): void {
     this.duelHandedOff = false;
     core.onRoom((r) => {
       this.renderRoom(r);
@@ -237,6 +333,81 @@ export class OnlinePanel {
     const httpBase = `${location.protocol === 'https:' ? 'https' : 'http'}://${location.host || `${this.baseHost}:7560`}`;
     (this.root.querySelector('#ol-url') as HTMLInputElement).value = `${wsBase}/duel-ws/api/servers/${server}/connect`;
     (this.root.querySelector('#ol-rooms-url') as HTMLInputElement).value = `${httpBase}/duel-ws/api/servers/${server}/rooms`;
+  }
+
+  /** 7914 프론트용 방 문자열 — `이름[#비번][#옵션]` (빈 값이면 lobby). 최대 19 UTF-16. */
+  private composeRoomString(): string {
+    const val = (id: string) => (this.root.querySelector("#" + id) as HTMLInputElement | null)?.value.trim() ?? "";
+    const name = val("ol-rname");
+    const pass = val("ol-pass");
+    const opts = val("ol-opts");
+    let s = name;
+    if (pass || opts) s += "#" + pass;
+    if (opts) s += "#" + opts;
+    if (!s) s = "lobby";
+    const out = this.root.querySelector("#ol-roomstr") as HTMLInputElement | null;
+    if (out) out.value = s;
+    const len = this.root.querySelector("#ol-roomstr-len") as HTMLElement | null;
+    if (len) {
+      len.textContent = `${s.length}/19`;
+      len.style.color = s.length > 19 ? "#ffb4a8" : "#737c88";
+    }
+    return s;
+  }
+
+  /** 방 설정 입력값 */
+  private readRoomSettings(): {
+    mode: number; time: number; lp: number; hand: number; draw: number; rule: number;
+    lflist: number; noCheck: boolean; noShuffle: boolean; name: string; notes: string;
+  } {
+    const q = <T extends HTMLElement>(id: string) => this.root.querySelector("#" + id) as T | null;
+    const num = (id: string, def: number): number => {
+      const el = q<HTMLInputElement>(id);
+      const v = Number((el?.value ?? "").trim());
+      return Number.isFinite(v) ? v : def;
+    };
+    const sel = (id: string): number => Number((q<HTMLSelectElement>(id)?.value ?? "0")) || 0;
+    return {
+      mode: sel("ol-mode"),
+      time: num("ol-time", 240),
+      lp: num("ol-lp", 8000),
+      hand: num("ol-hand", 5),
+      draw: num("ol-draw", 1),
+      rule: sel("ol-rule"),
+      lflist: num("ol-lflist", 0),
+      noCheck: q<HTMLInputElement>("ol-nocheck")?.checked ?? false,
+      noShuffle: q<HTMLInputElement>("ol-noshuffle")?.checked ?? false,
+      name: (q<HTMLInputElement>("ol-rname-old")?.value ?? "").trim(),
+      notes: (q<HTMLInputElement>("ol-notes")?.value ?? "").trim(),
+    };
+  }
+
+  /** 금제 목록(/lflists.json) 로드 — 서버가 인식하는 해시를 그대로 보낸다. */
+  private async loadBanlists(): Promise<void> {
+    const sel = this.root.querySelector("#ol-lflist") as HTMLSelectElement | null;
+    if (!sel) return;
+    try {
+      const r = await fetch("/lflists.json", { cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = (await r.json()) as { banlists?: Array<{ name: string; hash: number }> };
+      const lists = Array.isArray(j.banlists) ? j.banlists : [];
+      sel.innerHTML = "";
+      const none = document.createElement("option");
+      none.value = "0";
+      none.textContent = "없음 (N/A)";
+      sel.appendChild(none);
+      let ocg: HTMLOptionElement | null = null;
+      for (const b of lists) {
+        const o = document.createElement("option");
+        o.value = String(b.hash >>> 0);
+        o.textContent = b.name;
+        if (!ocg && /\bOCG\b/i.test(b.name)) ocg = o;
+        sel.appendChild(o);
+      }
+      if (ocg) sel.value = ocg.value;
+    } catch {
+      sel.innerHTML = '<option value="0">없음 (목록 로드 실패)</option>';
+    }
   }
 
   /** 미니PC 프록시가 살아있는지(nginx 경유) 확인해 사용법 박스에 표시한다. */
@@ -438,4 +609,9 @@ function lanBaseUrl(): string {
   if (configured) return configured.replace(/\/$/, '');
   return `http://${location.hostname}:7560`;
 }
+
+
+
+
+
 

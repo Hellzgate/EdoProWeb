@@ -75,6 +75,14 @@ try {
     return 'ok';
   })()`);
 
+  // 7914 프론트: 방 문자열을 고유하게(다른 사용자 방에 들어가지 않게)
+  const roomTag = 'T' + (Date.now() % 100000);
+  await evalJs(
+    "(() => { const el = document.querySelector('#ol-rname'); el.value = '" +
+      roomTag +
+      "'; el.dispatchEvent(new Event('input', { bubbles: true })); return el.value; })()",
+  );
+
   await delay(800);
   const deckInfo = await evalJs(`document.querySelector('#ol-deckinfo')?.textContent`);
 
@@ -86,7 +94,7 @@ try {
     status: document.querySelector('#ol-status')?.textContent,
     room: document.querySelector('#ol-roominfo')?.textContent,
     slots: document.querySelector('#ol-slots')?.textContent,
-    log: document.querySelector('#ol-log')?.textContent?.slice(-300),
+    room: document.querySelector('#ol-roomstr')?.value,\n    log: document.querySelector('#ol-log')?.textContent?.slice(-300),
     lan: (document.querySelector('#ol-lan')?.textContent || ''),
     lanShown: getComputedStyle(document.querySelector('#ol-lan-row')).display !== 'none'
   })`);
@@ -103,4 +111,5 @@ try {
 } finally {
   proc.kill();
 }
+
 

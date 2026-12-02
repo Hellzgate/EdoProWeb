@@ -174,12 +174,13 @@ export function parseHostInfo(bytes: Uint8Array): HostInfo {
   base.duelFlagLow = r.u32();
   base.forbiddentypes = r.u32();
   base.extraRules = r.u16();
-  r.skip(2); // padding
+  // DeckSizes 는 정렬 2 → extra_rules 바로 뒤(offset 54). (실측: Multirole 방 목록이 54를 min 으로 읽는다)
   base.sizes = {
     main: { min: r.u16(), max: r.u16() },
     extra: { min: r.u16(), max: r.u16() },
     side: { min: r.u16(), max: r.u16() },
   };
+  r.skip(2); // 구조체 꼬리 패딩(66..67)
   base.legacy = false;
   return base;
 }
@@ -209,16 +210,17 @@ export function writeHostInfo(w: Writer, h: HostInfo): void {
   w.u32(h.duelFlagLow);
   w.u32(h.forbiddentypes);
   w.u16(h.extraRules);
-  w.pad(2);
   w.u16(h.sizes.main.min);
   w.u16(h.sizes.main.max);
   w.u16(h.sizes.extra.min);
   w.u16(h.sizes.extra.max);
   w.u16(h.sizes.side.min);
   w.u16(h.sizes.side.max);
+  w.pad(2); // 구조체 꼬리 패딩
 }
 
 /** 편의: 새 서버(EDOPro)인지 — compat_mode 판정 */
 export function isModernServer(h: HostInfo): boolean {
   return h.handshake === NETWORK.HANDSHAKE;
 }
+
