@@ -28,3 +28,5 @@ client/public/data/
 /captures/proxy-config.json
 /captures/proxy.log*
 
+# 로컬 검증 스크린샷 (문서에는 경로만)
+shots/
