@@ -212,3 +212,53 @@ t.send(CTOS.JOIN_GAME, joinGame({ version: 0x1362, password: '' }));
 - neos 계열에서 가져온 **개념** 문서: `D:\rea-out\ocg1103nexus\src\srvprotiantiweb\docs\ARCHITECTURE.md`
   (수명주기·재접속·관전 계약. **코드는 복사하지 않았다** — 라이선스: GPL-3.0)
 - 프로토콜 원본: `D:\rea-out\gh\edo9300__edopro\gframe\network.h`
+
+---
+
+## 12. RemoteCore · 온라인 패널 (2026-12-02 추가)
+
+프로토콜 계층 위에 **실제 클라이언트**를 올렸다. 서버 없이도 "가짜 서버" 테스트로 수명주기를 검증한다.
+
+### 12.1 `client/src/core/RemoteCore.ts`
+
+| 책임 | 내용 |
+|---|---|
+| 연결 | `PLAYER_INFO` → (`CREATE_GAME` \| `JOIN_GAME`) 순서. 방 번호 0 = 새 방 |
+| 덱 | `ready()` = `UPDATE_DECK`(main+extra / side) → `HS_READY` (원본 순서) |
+| 방 | `JOIN_GAME`(HostInfo 68B) · `HS_PLAYER_ENTER/CHANGE` · `HS_WATCH_CHANGE` · `TYPE_CHANGE` |
+| 게임 | `GAME_MSG` → `splitGameMessages` → `applyPacket`(기존 상태기계) → `need` 이벤트 |
+| 응답 | `respond(bytes)` = `CTOS_RESPONSE` (프롬프트 인코더는 기존 `duel/prompts.ts`) |
+| 타이머 | `TIME_CONFIRM` 은 transport 가 **도착 즉시** 전송(내 자리는 `TYPE_CHANGE` 로 확정) |
+| 사이드 | `submitSide(deck)` = `UPDATE_DECK` |
+| 리플레이 | `STOC_REPLAY`(0x17) 원본을 `takeReplay()` 로 넘김 |
+| 오류 | `ERROR_MSG` → `roomState.error` + `error` 이벤트 |
+
+neos(ocg1103nexus) 분석에서 가져온 **의미론**만 반영했다(코드 복사 아님):
+- TIME_LIMIT 도착 즉시 확인(애니메이션 대기와 분리)
+- G1 덱 동결(재접속 시 같은 덱 재제출) — `deck` 을 덮어쓰지 않는 한 유지
+- `GAME_MSG` 단건/배치 양쪽 대응
+- 종료 시 서버 리플레이 원본 캡처
+
+### 12.2 `client/src/ui/OnlinePanel.ts` + `온라인` 탭
+
+- 입력: 서버(ws/wss) · 이름 · 방 번호(0=새 방) · 비밀번호 · `.ydk`
+- 동작: 접속 / 덱 읽기 / 준비 / 방장 시작 / 항복 / 나가기
+- 표시: 상태 · 방 정보(금제·룰·LP·시간) · 슬롯/준비 · 관전자 · LP · 턴/페이즈 · 프롬프트 · 리플레이 크기
+- 종료 후 **[리플레이 저장]** → 서버가 보낸 원본 바이트 다운로드
+- 딥링크: `index.html#online` (탭 전환은 `activate()` 한 곳으로 통일)
+
+### 12.3 아직 안 되는 것 (의도)
+
+- 프롬프트를 **보드에서 클릭해 응답**하는 것 → `DuelScreen`(WebGL)과 연결 필요
+- 사이드 교환 UI · 재접속 자동 복원
+- 방 목록(로비) — 서버 `getrooms` HTTP 는 아직 안 붙임
+- 실제 서버와의 캡처 대조 — 다음 단계(`docs/REFERENCES.md` §7)
+
+### 12.4 검증(실측)
+
+| 항목 | 결과 |
+|---|---|
+| `npm run typecheck` | 오류 0 |
+| `npm test` | **42 passed** (proto 23 · transport 7 · remote 9 · replay 3) |
+| `npm run build` | 성공 · `index-*.js` **97.84 kB** (gzip 34.29 kB) |
+| UI 스모크 | `#online` 딥링크로 패널 렌더 확인(스크린샷 `D:\rea-out\_tmp\edweb-online.png`) |

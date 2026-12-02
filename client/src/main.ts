@@ -12,6 +12,7 @@ import { onAssetLoad } from './render/assets.ts';
 import { DeckEditor } from './ui/DeckEditor.ts';
 import { DataPanel } from './ui/DataPanel.ts';
 import { DuelScreen } from './ui/DuelScreen.ts';
+import { OnlinePanel } from './ui/OnlinePanel.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -158,20 +159,37 @@ function boot(): void {
   let deck: DeckEditor | null = null;
   let data: DataPanel | null = null;
   let duel: DuelScreen | null = null;
+  let online: OnlinePanel | null = null;
+
+  // 탭 전환은 한 곳에서 — 클릭과 해시 딥링크(#online)가 같은 경로를 쓴다
+  const activate = (tab: string): void => {
+    const btn = document.querySelector<HTMLButtonElement>(`nav .tab[data-tab="${tab}"]`);
+    if (!btn) return;
+    document.querySelectorAll('nav .tab').forEach((b) => b.classList.toggle('active', b === btn));
+    $('tab-replay').classList.toggle('hidden', tab !== 'replay');
+    $('tab-deck').classList.toggle('hidden', tab !== 'deck');
+    $('tab-data').classList.toggle('hidden', tab !== 'data');
+    $('tab-duel').classList.toggle('hidden', tab !== 'duel');
+    $('tab-online').classList.toggle('hidden', tab !== 'online');
+    if (tab === 'deck' && !deck) deck = new DeckEditor($('deck-root'));
+    if (tab === 'data' && !data) data = new DataPanel($('data-root'));
+    if (tab === 'duel' && !duel) duel = new DuelScreen($('duel-root'));
+    if (tab === 'online' && !online) online = new OnlinePanel($('online-root'));
+    if (tab === 'duel') duel?.show();
+    if (tab === 'replay') draw();
+  };
+
   document.querySelectorAll<HTMLButtonElement>('nav .tab').forEach((btn) => {
     btn.addEventListener('click', () => {
       const tab = btn.dataset.tab!;
-      document.querySelectorAll('nav .tab').forEach((b) => b.classList.toggle('active', b === btn));
-      $('tab-replay').classList.toggle('hidden', tab !== 'replay');
-      $('tab-deck').classList.toggle('hidden', tab !== 'deck');
-      $('tab-data').classList.toggle('hidden', tab !== 'data');
-      $('tab-duel').classList.toggle('hidden', tab !== 'duel');
-      if (tab === 'deck' && !deck) deck = new DeckEditor($('deck-root'));
-      if (tab === 'data' && !data) data = new DataPanel($('data-root'));
-      if (tab === 'duel' && !duel) duel = new DuelScreen($('duel-root'));
-      if (tab === 'duel') duel?.show();
+      history.replaceState(null, '', `#${tab}`);
+      activate(tab);
     });
   });
+
+  // 딥링크: index.html#online / #duel …
+  const deep = location.hash.replace('#', '');
+  if (deep) activate(deep);
 
   $('load').addEventListener('click', () => load($<HTMLInputElement>('file').files));
   $<HTMLInputElement>('file').addEventListener('change', (e) => load((e.target as HTMLInputElement).files));
@@ -188,3 +206,5 @@ function boot(): void {
 }
 
 boot();
+
+

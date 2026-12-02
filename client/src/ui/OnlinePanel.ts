@@ -1,0 +1,262 @@
+/**
+ * 온라인 패널 — RemoteCore 를 실제로 "쓸 수 있게" 만드는 최소 UI.
+ *
+ * 하는 일:
+ *   · 서버(ws/wss) · 이름 · 방 번호 · 비밀번호 입력 → 접속(참가/방 만들기)
+ *   · .ydk 읽어 덱 제출 + 준비
+ *   · 방 상태(슬롯/준비/관전)·LP·턴·프롬프트·로그 표시
+ *   · 종료 시 서버가 보낸 리플레이 원본(STOC_REPLAY) 다운로드
+ *
+ * 하지 않는 일(다음 단계):
+ *   · 보드에서 프롬프트를 클릭해 응답하기 → DuelScreen(WebGL)과 연결
+ *   · 사이드 교환 UI · 재접속 복원
+ */
+import { RemoteCore, type RemoteStatus, type RoomState } from '../core/RemoteCore.ts';
+import { defaultHostInfo } from '../proto/hostInfo.ts';
+import { parseYdkDeck, deckSummary, validateDeck, type YdkDeck } from '../data/ydk.ts';
+import { MSG_NAME } from '../engine/msg.ts';
+import { phaseName } from '../engine/state.ts';
+
+const EMPTY_DECK: YdkDeck = { main: [], extra: [], side: [] };
+
+export class OnlinePanel {
+  private readonly root: HTMLElement;
+  private core: RemoteCore | null = null;
+  private deck: YdkDeck = EMPTY_DECK;
+  private deckName = '';
+  private replay: Uint8Array | null = null;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.render();
+    this.bind();
+  }
+
+  dispose(): void {
+    this.core?.dispose();
+    this.core = null;
+  }
+
+  // ── UI ──────────────────────────────────────────────────
+  private render(): void {
+    this.root.innerHTML = `
+      <div class="row">
+        <span class="tag">서버</span>
+        <input id="ol-url" type="text" style="min-width:280px" placeholder="ws://192.168.0.53:7919/" />
+        <span class="tag">이름</span>
+        <input id="ol-name" type="text" style="width:140px" placeholder="DUELIST" />
+        <span class="tag">방 번호</span>
+        <input id="ol-room" type="text" style="width:80px" placeholder="0 = 새 방" />
+        <span class="tag">비밀번호</span>
+        <input id="ol-pass" type="text" style="width:110px" placeholder="(없음)" />
+        <button id="ol-connect" class="primary">접속</button>
+      </div>
+      <div class="row">
+        <span class="tag">덱</span>
+        <input id="ol-ydk" type="file" accept=".ydk" />
+        <button id="ol-read">덱 읽기</button>
+        <span class="tag" id="ol-deckinfo">—</span>
+        <button id="ol-ready">준비</button>
+        <button id="ol-start">방장 시작</button>
+        <button id="ol-surrender">항복</button>
+        <button id="ol-leave">나가기</button>
+      </div>
+
+      <div class="panel" style="margin-bottom:12px">
+        <div class="kv"><b>상태</b><span id="ol-status">대기</span></div>
+        <div class="kv"><b>방 정보</b><span id="ol-roominfo">—</span></div>
+        <div class="kv"><b>플레이어</b><span id="ol-slots">—</span></div>
+        <div class="kv"><b>관전자</b><span id="ol-watch">0</span></div>
+        <div class="kv"><b>LP (P1 / P2)</b><span id="ol-lp">—</span></div>
+        <div class="kv"><b>턴 / 페이즈</b><span id="ol-turn">—</span></div>
+        <div class="kv"><b>프롬프트</b><span id="ol-prompt">—</span></div>
+        <div class="kv"><b>리플레이</b><span id="ol-replay">—</span></div>
+      </div>
+
+      <div class="row">
+        <button id="ol-save-replay" disabled>리플레이 저장</button>
+        <span class="tag" id="ol-hint">방 번호 0 이면 새 방을 만듭니다. 접속 후 [덱 읽기] → [준비].</span>
+      </div>
+
+      <pre id="ol-log" style="min-height:120px;max-height:260px;overflow:auto;background:#14161a;border:1px solid #2a2d33;border-radius:8px;padding:10px;font-size:12px;line-height:1.5;color:#cfd6df;white-space:pre-wrap"></pre>
+    `;
+  }
+
+  private bind(): void {
+    const $ = <T extends HTMLElement>(id: string) => this.root.querySelector(id) as T;
+    $('ol-connect').addEventListener('click', () => this.connect());
+    $('ol-leave').addEventListener('click', () => this.leave());
+    $('ol-ready').addEventListener('click', () => this.ready());
+    $('ol-start').addEventListener('click', () => this.core?.startDuel());
+    $('ol-surrender').addEventListener('click', () => this.core?.surrender());
+    $('ol-read').addEventListener('click', () => void this.readDeck());
+    $('ol-save-replay').addEventListener('click', () => this.saveReplay());
+  }
+
+  // ── 동작 ────────────────────────────────────────────────
+  private connect(): void {
+    const $ = <T extends HTMLInputElement>(id: string) => this.root.querySelector(id) as T;
+    const url = $('ol-url').value.trim();
+    const name = $('ol-name').value.trim() || 'DUELIST';
+    const roomText = $('ol-room').value.trim();
+    const password = $('ol-pass').value.trim();
+    if (!url) {
+      this.hint('서버 주소를 입력하세요(예: ws://192.168.0.53:7919/).');
+      return;
+    }
+    if (!this.deck.main.length) {
+      this.hint('먼저 .ydk 를 읽어 덱을 지정하세요.');
+      return;
+    }
+    const deckError = validateDeck(this.deck);
+    if (deckError) {
+      this.hint(deckError);
+      return;
+    }
+
+    this.dispose();
+    this.log(`접속: ${url} · ${name}${roomText && roomText !== '0' ? ` · 방 ${roomText}` : ' · 새 방'}`);
+
+    const roomId = Number(roomText);
+    try {
+      this.core = RemoteCore.connect({
+        url,
+        name,
+        deck: this.deck,
+        gameId: Number.isFinite(roomId) && roomId > 0 ? roomId : 0,
+        password,
+        create:
+          !Number.isFinite(roomId) || roomId <= 0
+            ? { host: defaultHostInfo({ mode: 0, bestOf: 1, timeLimit: 240 }), name: `${name}의 방`, password }
+            : undefined,
+      });
+    } catch (err) {
+      this.hint(`접속 실패: ${String(err)}`);
+      return;
+    }
+
+    const core = this.core;
+    core.onRoom((r) => this.renderRoom(r));
+    core.onChat((c) => this.log(`[${c.name || '시스템'}] ${c.text}`));
+    core.on('state', (st) => {
+      this.set('ol-lp', `${st.lp[0]} / ${st.lp[1]}`);
+      this.set('ol-turn', `T${st.turn} · ${phaseName(st.phase)}`);
+    });
+    core.on('need', (n) => {
+      const name = MSG_NAME[n.type] ?? String(n.type);
+      this.set('ol-prompt', `${name} (#${n.type}) — 보드 연결 전이라 응답하지 않습니다`);
+      this.log(`프롬프트: ${name}`);
+    });
+    core.on('end', (e) => {
+      this.log(`듀얼 종료 · 승자 ${e.winner === null ? '—' : `P${e.winner + 1}`}`);
+      this.replay = core.takeReplay();
+      const btn = this.root.querySelector('#ol-save-replay') as HTMLButtonElement;
+      btn.disabled = !this.replay;
+      this.set('ol-replay', this.replay ? `${this.replay.length.toLocaleString()}B 캡처됨` : '없음');
+    });
+    core.on('error', (e) => this.log(`오류: ${e.message}`));
+  }
+
+  private leave(): void {
+    this.core?.leave();
+    this.core?.dispose();
+    this.core = null;
+    this.set('ol-status', '종료');
+  }
+
+  private ready(): void {
+    if (!this.core) {
+      this.hint('먼저 접속하세요.');
+      return;
+    }
+    this.core.ready(this.deck);
+    this.log(`덱 제출 + 준비 (${deckSummary(this.deck)})`);
+  }
+
+  private async readDeck(): Promise<void> {
+    const input = this.root.querySelector('#ol-ydk') as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) {
+      this.hint('.ydk 파일을 선택하세요.');
+      return;
+    }
+    const text = await file.text();
+    this.deck = parseYdkDeck(text);
+    this.deckName = file.name;
+    this.set('ol-deckinfo', `${file.name} · ${deckSummary(this.deck)}`);
+    this.log(`덱: ${file.name} · ${deckSummary(this.deck)}`);
+  }
+
+  private saveReplay(): void {
+    if (!this.replay) return;
+    const blob = new Blob([this.replay as BlobPart], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${this.deckName || 'duel'}-${Date.now()}.yrp`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    this.log('리플레이 원본을 저장했습니다.');
+  }
+
+  // ── 표시 ────────────────────────────────────────────────
+  private renderRoom(r: RoomState): void {
+    this.set('ol-status', statusLabel(r.status));
+    if (r.host) {
+      const h = r.host;
+      this.set(
+        'ol-roominfo',
+        `금제 #${h.lflist} · 룰 MR${h.duelRule} · LP ${h.startLp} · 시간 ${h.timeLimit}초 · ${modeLabel(h.mode)}${h.legacy ? ' (구형 서버)' : ''}`,
+      );
+    }
+    const slots = r.slots
+      .map((s, i) => (s ? `P${i + 1} ${s.name}${s.ready ? ' ✔' : ''}` : `P${i + 1} —`))
+      .join('  |  ');
+    this.set('ol-slots', slots || '—');
+    this.set('ol-watch', String(r.watchers));
+    if (r.error) this.log(`서버: ${r.error}`);
+  }
+
+  private set(id: string, text: string): void {
+    const el = this.root.querySelector(`#${id}`);
+    if (el) el.textContent = text;
+  }
+
+  private hint(text: string): void {
+    this.set('ol-hint', text);
+    this.log(text);
+  }
+
+  private log(line: string): void {
+    const el = this.root.querySelector('#ol-log');
+    if (!el) return;
+    const time = new Date().toLocaleTimeString();
+    el.textContent = `${el.textContent ?? ''}${el.textContent ? '\n' : ''}${time}  ${line}`;
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+function statusLabel(s: RemoteStatus): string {
+  switch (s) {
+    case 'connecting':
+      return '연결 중…';
+    case 'lobby':
+      return '방 대기(준비)';
+    case 'duel':
+      return '듀얼 중';
+    case 'siding':
+      return '사이드 교환';
+    case 'closed':
+      return '종료';
+    case 'error':
+      return '오류';
+    default:
+      return '대기';
+  }
+}
+
+function modeLabel(mode: number): string {
+  return ['싱글', '매치', '태그', '릴레이', '임의'][mode] ?? `모드 ${mode}`;
+}
+
+

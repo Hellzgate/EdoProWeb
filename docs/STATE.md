@@ -29,7 +29,8 @@
 | 테스트 | `client/test/proto.test.ts`(23) · `client/test/transport.test.ts`(7) — `npm test` 33 passed |
 | 계약 근거 | `D:\rea-out\gh\edo9300__edopro\gframe\network.h` (HostInfo 68B · JOIN_GAME 52B · CREATE_GAME 348B) |
 | 핵심 | `YgoProFramer`(반패킷/붙은패킷) · `splitGameMessages`(단건/배치) · TIME_CONFIRM 자동 응답 |
-| 미착수 | `RemoteCore` · `tools/server/ws-duel.mjs` · 사이드 교환 · 재접속 |
+| **완료(12-02 추가)** | `RemoteCore` + `온라인` 탭(OnlinePanel) · `docs/PROTOCOL-ONLINE.md` §12 |
+| 미착수 | 보드에서 프롬프트 응답(DuelScreen 연결) · 사이드 교환 UI · 재접속 복원 · 로비 목록 |
 
 검증: `npm run typecheck`(오류 0) · `npm test`(33) · `npm run build`(74.15 kB / gzip 26.57 kB)
 
@@ -182,3 +183,4 @@ client/tools/                 sync-data.py · refresh.sh · patch-cards-meta.py 
 docs/                         STATE · EDOPRO-COMPARISON(원본 대조) · YGO-FIELD-LAYOUT(§7 원본 좌표)
                               · DESIGN-V2 · GAP-ANALYSIS · DATA-REPOS
 ```
+
