@@ -25,6 +25,8 @@
 | C. 기존 포팅(edopro-web:1.25.5)의 `/ws` 재사용 | 그 컨테이너는 **중지**됨(7556 을 새 클라이언트가 사용). 필요 시 7557 로 재기동 후 조사 | 프로토콜 다를 수 있음 |
 
 ### 구현 순서 (A 기준)
+0. **(완료 2026-12-02)** `client/src/proto/` — 프레이밍·HostInfo(68B)·CTOS/STOC 인코더·디코더·전송 계층.
+   계약·레이아웃·테스트는 `docs/PROTOCOL-ONLINE.md`. `npm test` 33 passed.
 1. `client/src/core/RemoteCore.ts`
    - `new WebSocket(url)` → `CTOS_JOIN_GAME`(4바이트 버전 41.0 + 이름) → `STOC_JOIN_GAME` 대기
    - `STOC_CHAT` / `STOC_HS_*`(방 목록·플레이어 정보)는 로그로만

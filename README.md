@@ -55,7 +55,7 @@ docker run -d --name edopro-web --restart unless-stopped \
 | 문서 | 내용 |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 전체 구조·데이터 흐름·구성 요소 |
-| [docs/BUILD.md](docs/BUILD.md) | 툴체인 준비부터 wasm 번들 생성까지 |
+| [docs/PROTOCOL-ONLINE.md](docs/PROTOCOL-ONLINE.md) | **P3 온라인 프로토콜 계약** — 프레이밍·HostInfo 68B·CTOS/STOC·전송 계층 || [docs/BUILD.md](docs/BUILD.md) | 툴체인 준비부터 wasm 번들 생성까지 |
 | [docs/PATCHES.md](docs/PATCHES.md) | 원본 소스에 가한 **모든 변경** 목록과 이유 |
 | [docs/API.md](docs/API.md) | 서버 HTTP/WS API |
 | [docs/KNOWN-ISSUES.md](docs/KNOWN-ISSUES.md) | 남은 문제·다음 단계 |
@@ -238,5 +238,6 @@ edopro-web/
 ### v1.0.0 (2026-11-09)
 
 - 최초 공개: wasm 빌드, 한국어, 단일 포트 Docker(정적+WS 브리지+Git API), 오디오(miniaudio)
+
 
 

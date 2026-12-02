@@ -3,6 +3,20 @@
 > 새 세션은 **이 파일만 읽고** 이어서 시작한다. (2026-11-17 기준 · 배포 `edopro-client:0.7.8`)
 > 최신 커밋: `2bda383`(LocalCore) 이후 → 이번 작업분 커밋 예정.
 
+## 0. 2026-12-02 — P3 프로토콜 계층 착수 (완료분)
+
+온라인 대전의 **바이트 계약**을 UI/코어와 분리해 먼저 고정했다. 상세: **`docs/PROTOCOL-ONLINE.md`**
+
+| 항목 | 내용 |
+|---|---|
+| 모듈 | `client/src/proto/{opcodes,binary,packets,hostInfo,clientPackets,serverPackets,transport}.ts` |
+| 테스트 | `client/test/proto.test.ts`(23) · `client/test/transport.test.ts`(7) — `npm test` 33 passed |
+| 계약 근거 | `D:\rea-out\gh\edo9300__edopro\gframe\network.h` (HostInfo 68B · JOIN_GAME 52B · CREATE_GAME 348B) |
+| 핵심 | `YgoProFramer`(반패킷/붙은패킷) · `splitGameMessages`(단건/배치) · TIME_CONFIRM 자동 응답 |
+| 미착수 | `RemoteCore` · `tools/server/ws-duel.mjs` · 사이드 교환 · 재접속 |
+
+검증: `npm run typecheck`(오류 0) · `npm test`(33) · `npm run build`(74.15 kB / gzip 26.57 kB)
+
 ## 1. 한 줄 상태
 
 **P2 완료 + 원본 EDOPro 자산 적용** — 브라우저에서 실제 듀얼이 끝까지 돌고, 필드는 **원본 `field3.png` 매트 + 실제 카드 이미지(18,962장)** 로 그린다.
