@@ -259,6 +259,17 @@ export class DuelScreen {
     const rect = stage.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    // 내 손패 — 앞면이므로 확대 가능
+    const area = this.myPlayer === 1 ? this.layout.hand.p1 : this.layout.hand.p0;
+    const hand = this.state.hand[this.myPlayer] ?? [];
+    const rects = handRects(this.layout, area, hand.length);
+    for (let i = rects.length - 1; i >= 0; i--) {
+      const r = rects[i]!;
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+        const code = hand[i];
+        if (code) return this.showZoom(code, e);
+      }
+    }
     for (let side = 0; side <= 1; side++) {
       for (let i = 0; i < 7; i++) {
         const r = this.layout.zones[`m${side}-${i}`];
@@ -276,8 +287,7 @@ export class DuelScreen {
     this.showZoom(0);
   }
 
-  /** code=0 이면 숨김. 마우스 반대편에 띄운다. */
-  private showZoom(code: number, e?: MouseEvent): void {
+  /** code=0 이면 숨김. 마우스 반대편에 띄운다. */  private showZoom(code: number, e?: MouseEvent): void {
     const img = this.root.querySelector('#d-zoom') as HTMLImageElement;
     if (!img) return;
     if (!code) {
@@ -862,6 +872,8 @@ export class DuelScreen {
       box.appendChild(d);
     };
     const name = (code: number) => cardById(code)?.name ?? String(code);
+    const locTag = (loc: number): string =>
+      loc & 0x2 ? '패' : loc & 0x4 ? '필드' : loc & 0x8 ? '마함' : loc & 0x10 ? '묘지' : loc & 0x20 ? '제외' : loc & 0x40 ? '엑덱' : loc & 0x1 ? '덱' : '';
     /** 효과 desc → 사람이 읽는 문구(없으면 null) */
     const eff = (desc: bigint | number): string | null => effectText(desc);
     const withEff = (code: number, desc?: bigint | number): string => {
@@ -930,7 +942,8 @@ export class DuelScreen {
         title(`${p.kind === 'tribute' ? '제물' : p.kind === 'sum' ? '소재' : '카드'} 선택 · ${min}~${max}장`);
         items.forEach((c, i) => {
           const isLocked = i < locked;
-          const b = add(`${this.sel.has(i) ? '✓ ' : ''}${name(c.code)}`, () => {
+          const tag = locTag(c.loc);
+          const b = add(`${this.sel.has(i) ? '✓ ' : ''}${name(c.code)}${tag ? ` [${tag}]` : ''}`, () => {
             if (isLocked) return;
             if (this.sel.has(i)) this.sel.delete(i);
             else if (this.sel.size < max) this.sel.add(i);
@@ -1006,7 +1019,8 @@ export class DuelScreen {
           }
         }
         zones.forEach((z, i) => {
-          const label = `${z.ctrl ? 'P2' : 'P1'} ${z.loc === LOC_M ? '몬스터' : '마함'} ${z.seq + 1}`;
+          const who = z.ctrl === this.myPlayer ? '내' : '상대';
+          const label = `${who} ${z.loc === LOC_M ? '몬스터' : '마함'} ${z.seq + 1}`;
           add(`${this.sel.has(i) ? '✓ ' : ''}${label}`, () => {
             if (this.sel.has(i)) this.sel.delete(i);
             else if (this.sel.size < p.count) this.sel.add(i);
@@ -1151,7 +1165,7 @@ export class DuelScreen {
     drawBoard(fx, w, h, layout, this.state, {
       names,
       highlight: this.highlight,
-      stats: this.core?.stats,
+      stats: this.core?.stats ?? this.remote?.stats,
       banner: banner && alpha > 0 ? { text: banner.text, alpha } : undefined,
       self: this.myPlayer,
     });

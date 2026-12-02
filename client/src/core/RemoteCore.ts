@@ -139,6 +139,8 @@ export class RemoteCore implements ICore {
   private waiting: number | null = null;
   /** 코어 플레이어 번호(0/1) — MSG_START 의 playertype 으로 확정된다. 모르면 7. */
   private self = OBSERVER_POS;
+  /** 필드 카드의 현재 공수/엑시즈 소재(MSG_UPDATE_CARD) — 보드 배지용 */
+  private statsMap = new Map<string, { atk: number; def: number; overlays: number; counters: number }>();
   private ended = false;
   private disposed = false;
 
@@ -200,11 +202,9 @@ export class RemoteCore implements ICore {
     return this.pending ? { kind: String(this.pending.type), type: this.pending.type, payload: this.pending.data } : null;
   }
 
-  /** 캡처된 리플레이 원본(STOC_REPLAY). 없으면 null. */
+  /** 캡처된 리플레이 원본(STOC_REPLAY). 없으면 null. (복사본 — 여러 번 저장 가능) */
   takeReplay(): Uint8Array | null {
-    const r = this.replay;
-    this.replay = null;
-    return r;
+    return this.replay ? this.replay.slice() : null;
   }
 
   on<K extends keyof CoreEventMap>(ev: K, cb: (v: CoreEventMap[K]) => void): () => void {
@@ -244,6 +244,11 @@ export class RemoteCore implements ICore {
   /** 코어 플레이어 번호(0/1) — MSG_START 전에는 7(미확정) */
   get selfIndex(): number {
     return this.self;
+  }
+
+  /** 보드 배지용 — 존 키(`m0-1`) → 현재 공수/소재 */
+  get stats(): Map<string, { atk: number; def: number; overlays: number; counters: number }> {
+    return this.statsMap;
   }
 
   /** 가위바위보 요청(STOC_SELECT_HAND) */
@@ -550,6 +555,9 @@ export class RemoteCore implements ICore {
       this.applied++;
       got = true;
       applyPacket(this.state, p);
+      if (p.message === MSG.UPDATE_CARD) this.updateCardStats(p.data);
+      if (p.message === MSG.MOVE || p.message === MSG.SET) this.clearMovedStats(p);
+      if (p.message === MSG.SUMMONING || p.message === MSG.SPSUMMONING) this.clearZoneStat(p.data);
       if (p.message === MSG.START) {
         // playertype: 이 스트림 기준 코어 플레이어(0/1), 상위 니블이면 관전
         const pt = p.data[0] ?? 0;
@@ -558,6 +566,7 @@ export class RemoteCore implements ICore {
         this.pending = null;
         this.waiting = null;
         this.ended = false;
+        this.statsMap.clear();
       }
       if (NEED_TYPES.has(p.message)) {
         // EDOPro 계열 서버는 **양쪽 클라이언트에 같은 선택 메시지**를 보낸다.
@@ -585,6 +594,58 @@ export class RemoteCore implements ICore {
     if (this.pending) {
       this.emit('need', { kind: String(this.pending.type), type: this.pending.type, payload: this.pending.data });
     }
+  }
+
+  /** `MSG_UPDATE_CARD` — u8 ctrl · u8 loc · u8 seq · [u16 size][u32 flag][value]… */
+  private updateCardStats(d: Uint8Array): void {
+    if (d.length < 3 + 6) return;
+    const key = this.zoneKey(d[0]!, d[1]!, d[2]!);
+    if (!key) return;
+    const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    let atk: number | undefined;
+    let def: number | undefined;
+    let overlays: number | undefined;
+    let o = 3;
+    while (o + 6 <= d.length) {
+      const size = dv.getUint16(o, true);
+      if (!size) break;
+      const flag = dv.getUint32(o + 2, true);
+      if (flag === 0x100) atk = dv.getInt32(o + 6, true);
+      else if (flag === 0x200) def = dv.getInt32(o + 6, true);
+      else if (flag === 0x10000) overlays = dv.getUint32(o + 6, true);
+      o += 2 + size;
+    }
+    if (atk === undefined && def === undefined && overlays === undefined) return;
+    const cur = this.statsMap.get(key) ?? { atk: 0, def: 0, overlays: 0, counters: 0 };
+    if (atk !== undefined) cur.atk = atk;
+    if (def !== undefined) cur.def = def;
+    if (overlays !== undefined) cur.overlays = overlays;
+    this.statsMap.set(key, cur);
+  }
+
+  private zoneKey(ctrl: number, loc: number, seq: number): string | null {
+    if (loc & 0x04) return `m${ctrl & 1}-${seq}`;
+    if (loc & 0x08) return `s${ctrl & 1}-${seq}`;
+    return null;
+  }
+
+  /** 이동/세트 — 목적지·출발지의 배지를 지운다(다음 UPDATE_CARD 가 다시 채운다) */
+  private clearMovedStats(p: { message: number; data: Uint8Array }): void {
+    const d = p.data;
+    if (p.message === MSG.SET) {
+      const k = this.zoneKey(d[4] ?? 0, d[5] ?? 0, d[6] ?? 0);
+      if (k) this.statsMap.delete(k);
+      return;
+    }
+    const f = this.zoneKey(d[4] ?? 0, d[5] ?? 0, d[6] ?? 0);
+    const t = this.zoneKey(d[14] ?? 0, d[15] ?? 0, d[16] ?? 0);
+    if (f) this.statsMap.delete(f);
+    if (t) this.statsMap.delete(t);
+  }
+
+  private clearZoneStat(d: Uint8Array): void {
+    const k = this.zoneKey(d[4] ?? 0, d[5] ?? 0, d[6] ?? 0);
+    if (k) this.statsMap.delete(k);
   }
 
   private setRoom(patch: Partial<RoomState>): void {

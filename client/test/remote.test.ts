@@ -148,6 +148,49 @@ describe('RemoteCore', () => {
     expect(core.pendingRequest).toBe(null);
   });
 
+  it('CHANGE_SIDE → siding, 제출은 UPDATE_DECK + HS_READY, REMATCH 응답', () => {
+    const { core, socket } = harness();
+    socket.open();
+    socket.deliver(joinGameFrame());
+    socket.deliver(encodePacket(STOC.CHANGE_SIDE, new Uint8Array(0)));
+    expect(core.roomState.status).toBe('siding');
+
+    const n = socket.sent.length;
+    core.submitSide({ main: [1, 2], extra: [], side: [9] });
+    expect(socket.sent.slice(n).map((p) => p[2])).toEqual([CTOS.UPDATE_DECK, CTOS.HS_READY]);
+
+    socket.deliver(encodePacket(STOC.REMATCH, new Uint8Array(0)));
+    expect(core.roomState.rematch).toBe(true);
+    const before = socket.sent.length;
+    core.rematch(true);
+    expect(socket.sent[before]![2]).toBe(CTOS.REMATCH_RESPONSE);
+    expect(Array.from(socket.sent[before]!.subarray(3))).toEqual([1]);
+  });
+
+  it('MSG_UPDATE_CARD → 공격력/수비력 배지(stats)', () => {
+    const { core, socket } = harness();
+    socket.open();
+    socket.deliver(joinGameFrame());
+    socket.deliver(encodePacket(STOC.TYPE_CHANGE, new Uint8Array([0])));
+    socket.deliver(startFrame());
+
+    // ctrl 0 · loc MZONE · seq 0 · [size8][flag 0x100][i32 2500] [size8][flag 0x200][i32 2100] [size0]
+    const body = new Uint8Array(3 + 10 + 10 + 2);
+    const dv = new DataView(body.buffer);
+    body[0] = 0;
+    body[1] = 0x04;
+    body[2] = 0;
+    dv.setUint16(3, 8, true);
+    dv.setUint32(5, 0x100, true);
+    dv.setInt32(9, 2500, true);
+    dv.setUint16(13, 8, true);
+    dv.setUint32(15, 0x200, true);
+    dv.setInt32(19, 2100, true);
+    dv.setUint16(23, 0, true);
+    socket.deliver(encodePacket(STOC.GAME_MSG, new Uint8Array([MSG.UPDATE_CARD, ...body])));
+    expect(core.stats.get('m0-0')).toEqual({ atk: 2500, def: 2100, overlays: 0, counters: 0 });
+  });
+
   it('GAME_MSG(배치) → 두 메시지 모두 반영하고 WIN 에서 end', () => {
     const { core, socket } = harness();
     socket.open();
