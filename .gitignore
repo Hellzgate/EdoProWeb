@@ -20,3 +20,6 @@ __pycache__/
 
 # 생성 데이터 (tools/sync-data.py 로 재생성)
 client/public/data/
+
+# 로컬 조사용 클론(제품 저장소에 넣지 않는다)
+/refs/
