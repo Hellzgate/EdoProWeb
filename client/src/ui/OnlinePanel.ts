@@ -62,6 +62,10 @@ export class OnlinePanel {
         <div>② <b>[접속]</b> — 방 번호 <code>0</code> 이면 새 방, 숫자면 그 방에 참가</div>
         <div>③ 둘 다 <b>[준비]</b> → 방장이 <b>[방장 시작]</b> · 진행은 <b>로컬 듀얼</b>과 같은 보드</div>
         <div class="tag" id="ol-proxy">프록시 확인 중…</div>
+        <div id="ol-lan-row" style="display:none">
+          <a id="ol-lan" class="tag" style="color:#9cf0b0" target="_top"></a>
+          <span class="tag"> ← HTTPS에서는 Synology가 WS를 막습니다. 이 링크로 열면 바로 됩니다.</span>
+        </div>
       </div>
       <div class="row">
         <span class="tag">내 서버</span>
@@ -407,6 +411,7 @@ function statusLabel(s: RemoteStatus): string {
 function modeLabel(mode: number): string {
   return ['싱글', '매치', '태그', '릴레이', '임의'][mode] ?? `모드 ${mode}`;
 }
+
 
 
 

@@ -346,11 +346,25 @@ EDOPro 실파일은 구역을 **`#main` / `#extra` / `!side`** 로 표시한다(
 
 → 주소를 직접 입력할 필요 없이 **드롭다운 + 접속**이면 된다. `nas`/`nas2`는 미니PC 프록시 설정이 NAS를 가리킨다.
 
-### 14.3 HTTPS(8451) 제약
+### 14.3 HTTPS(8451) — 원인과 해결
 
-`https://sw20103.synology.me:8451` 은 **Synology 역프록시가 WebSocket 업그레이드를 넘겨주지 않아** WS 접속이 실패한다
-(HTTP `/duel-ws/healthz` 는 200, WS는 error — 실측).
-→ 지금은 **`http://192.168.0.53:7560/`** 를 쓴다. HTTPS로 쓰려면 DSM 역프록시에서 해당 규칙의 **HTTP/2 비활성** 후 재시도.
+`https://sw20103.synology.me:8451` 은 **DSM 역프록시가 WebSocket 업그레이드 헤더(Upgrade/Connection)를 넘겨주지 않아** 실패한다.
+
+근거(실측):
+- `curl --http1.1` 로 8451 에 Upgrade 요청 → **우리 프록시의 404 JSON**(`{"error":"Not found"}`) 이 돌아옴
+  = 요청이 **일반 HTTP**로 도착(업그레이드 이벤트가 발생하지 않음).
+- 같은 요청을 `http://192.168.0.53:7560/duel-ws/...` 로 보내면 **101 Switching Protocols**.
+- DSM 규칙: `ReverseProxy.json` → `Edopro web (8451 → 192.168.0.53:7556)`, `customize_headers: []`.
+
+해결(DSM UI, 2분):
+1. 제어판 → 로그인 포털 → 고급 → **역방향 프록시** → `Edopro web` 규칙 **편집**
+2. **사용자 지정 헤더** 탭 → 생성 2개
+   - `Upgrade` = `$http_upgrade`
+   - `Connection` = `$connection_upgrade` (변수 미지원이면 `upgrade`)
+3. 저장 후 `https://sw20103.synology.me:8451/#online` 재시도
+
+그때까지는 **`http://192.168.0.53:7560/#online`**(LAN)을 쓴다. 패널은 HTTPS에서 WS 실패 시
+**LAN 주소 링크를 자동 표시**한다(0.10.7).
 
 ### 14.4 검증(실측)
 
@@ -360,3 +374,4 @@ EDOPro 실파일은 구역을 **`#main` / `#extra` / `!side`** 로 표시한다(
 | `ws://…:7560/duel-ws/api/servers/nas/connect` | `JOIN_GAME` 68B · MR5 · LP 8000 · 240초 |
 | UI E2E(헤드리스, 실제 클릭) | `.ydk` 주입 → 접속 → **방 생성** `방 대기(준비)` · 오류 0 |
 | `wss://…:8451/duel-ws/...` | 실패(역프록시 WS 미지원) |
+
