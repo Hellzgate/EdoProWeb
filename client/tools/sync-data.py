@@ -316,7 +316,18 @@ def main():
             for d in os.listdir(script_root)
             if os.path.isdir(os.path.join(script_root, d))
         ]
-        repos.sort(key=lambda d: (d != "delta-bagooska", d))
+        repos.sort(
+            key=lambda d: (
+                0
+                if d == "delta-bagooska"
+                else 1
+                if d == "expansions-2"
+                else 2
+                if d == "edopro-base"
+                else 3,
+                d,
+            )
+        )
         for repo in repos:
             for f in os.listdir(os.path.join(script_root, repo)):
                 if f.endswith(".lua") and f not in index:

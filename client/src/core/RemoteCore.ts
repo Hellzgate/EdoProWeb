@@ -31,6 +31,7 @@ import {
   chat as encodeChat,
   handResult,
   tpResult,
+  rematchResponse,
   splitGameMessages,
   parseJoinGame,
   parseCreateGame,
@@ -103,6 +104,8 @@ export interface RoomState {
   /** 마지막 TIME_LIMIT (초) */
   timeLeft?: number;
   timePlayer?: number;
+  /** 재대결 요청을 받았는지 */
+  rematch?: boolean;
   /** 마지막 오류(서버 ERROR_MSG 포함) */
   error?: string;
 }
@@ -347,6 +350,12 @@ export class RemoteCore implements ICore {
     this.send(CTOS.SURRENDER);
   }
 
+  /** 매치 종료 후 재대결 응답 */
+  rematch(yes: boolean): void {
+    this.send(CTOS.REMATCH_RESPONSE, rematchResponse(yes));
+    this.setRoom({ rematch: false });
+  }
+
   respond(data: Uint8Array): void {
     if (this.ended || this.disposed) return;
     this.pending = null;
@@ -517,6 +526,15 @@ export class RemoteCore implements ICore {
           this.setRoom({ status: 'closed' });
           break;
         }
+        case STOC.WAITING_REMATCH: {
+          this.setRoom({ status: 'lobby' });
+          break;
+        }
+        case STOC.REMATCH: {
+          // 매치가 끝나고 서버가 재대결 여부를 묻는다
+          this.setRoom({ status: 'lobby', rematch: true });
+          break;
+        }
         default:
           break;
       }
@@ -536,9 +554,10 @@ export class RemoteCore implements ICore {
         // playertype: 이 스트림 기준 코어 플레이어(0/1), 상위 니블이면 관전
         const pt = p.data[0] ?? 0;
         this.self = (pt & 0xf0) !== 0 ? OBSERVER_POS : pt & 1;
-        // 새 듀얼이므로 이전 대기 상태를 버린다
+        // 새 듀얼이므로 이전 대기/종료 상태를 버린다(재대결 대비)
         this.pending = null;
         this.waiting = null;
+        this.ended = false;
       }
       if (NEED_TYPES.has(p.message)) {
         // EDOPro 계열 서버는 **양쪽 클라이언트에 같은 선택 메시지**를 보낸다.

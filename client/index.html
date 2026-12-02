@@ -115,6 +115,10 @@
       .duel-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
       @media (max-width: 1080px) { .duel-wrap { grid-template-columns: minmax(0, 1fr); } }
 
+      /* ---------- 온라인 ---------- */
+      .online-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; align-items: start; }
+      @media (max-width: 1100px) { .online-grid { grid-template-columns: minmax(0, 1fr); } }
+
       #d-stage {
         position: relative; border-radius: var(--radius); overflow: hidden;
         background:
@@ -215,12 +219,14 @@
           <button id="back">◀</button>
           <button id="play">▶ 재생</button>
           <button id="step">▶|</button>
+          <button id="prev-turn" title="이전 턴 시작">◀ 턴</button>
+          <button id="next-turn" title="다음 턴 시작">턴 ▶</button>
           <span class="tag">속도 <b id="speedv" class="mono">20</b>/틱</span>
           <input id="speed" type="range" min="1" max="120" value="20" style="max-width: 160px" />
           <span class="tag" id="hint"></span>
         </div>
 
-        <div class="panel" style="margin-bottom: 12px">
+        <div class="panel" style="margin-bottom: 12px; display:grid; grid-template-columns:1fr 1fr; column-gap:24px">
           <div class="kv"><b>파일</b><span id="s-file">—</span></div>
           <div class="kv"><b>플레이어</b><span id="s-names">—</span></div>
           <div class="kv"><b>위치 / 전체</b><span id="s-count">—</span></div>

@@ -64,6 +64,9 @@ try {
     return 'ok';
   })()`);
   await delay(5000);
+  // 마지막 상태로 이동해 보드를 확인
+  await ev("(() => { const s=document.querySelector('#seek'); s.value=s.max; s.dispatchEvent(new Event('input',{bubbles:true})); })()");
+  await delay(900);
   console.log('REPLAY', await ev(`JSON.stringify({
     file: document.querySelector('#s-file')?.textContent,
     names: document.querySelector('#s-names')?.textContent,

@@ -467,6 +467,7 @@ export class DuelScreen {
       if (this.lastEvt !== prev) {
         this.soundFor(this.lastEvt);
         this.eventLog(this.lastEvt);
+        this.turnBanner();
       }
       this.render();
     });
@@ -516,6 +517,7 @@ export class DuelScreen {
       if (this.lastEvt !== prev) {
         this.soundFor(this.lastEvt);
         this.eventLog(this.lastEvt);
+        this.turnBanner();
       }
       this.render();
     });
@@ -608,6 +610,15 @@ export class DuelScreen {
     const st = this.state;
     if (st) for (const c of st.mzone[1]) if (c !== null) enemyAtk = Math.max(enemyAtk, atk(c));
     return { atk, enemyAtk };
+  }
+
+  /** 턴 시작 배너 — "내 차례" 가 한눈에 보이게 */
+  private turnBanner(): void {
+    const st = this.state;
+    if (!st || !this.lastEvt.startsWith('TURN')) return;
+    const mine = st.activePlayer === this.myPlayer;
+    this.banner = { text: mine ? '내 차례' : `P${st.activePlayer + 1} 차례`, at: performance.now() };
+    this.animateBanner();
   }
 
   /** 상태 이벤트 → 사람이 읽는 로그 한 줄 */
@@ -840,6 +851,16 @@ export class DuelScreen {
       d.textContent = t;
       box.appendChild(d);
     };
+    /** 구역 머리글(버튼 줄을 끊어 읽기 쉽게) */
+    const section = (t: string) => {
+      const d = document.createElement('div');
+      d.className = 'tag';
+      d.style.flex = '1 0 100%';
+      d.style.marginTop = '4px';
+      d.style.color = 'var(--fg2)';
+      d.textContent = t;
+      box.appendChild(d);
+    };
     const name = (code: number) => cardById(code)?.name ?? String(code);
     /** 효과 desc → 사람이 읽는 문구(없으면 null) */
     const eff = (desc: bigint | number): string | null => effectText(desc);
@@ -851,12 +872,30 @@ export class DuelScreen {
     switch (p.kind) {
       case 'idle': {
         title(`메인 페이즈 · ${p.player === this.myPlayer ? '내 차례' : '상대 차례'}`);
-        p.summon.forEach((c, i) => add(`소환 ${name(c.code)}`, () => this.respond(encodeIdle(0, i))));
-        p.spsummon.forEach((c, i) => add(`특수소환 ${name(c.code)}`, () => this.respond(encodeIdle(1, i))));
-        p.mset.forEach((c, i) => add(`세트 ${name(c.code)}`, () => this.respond(encodeIdle(3, i))));
-        p.sset.forEach((c, i) => add(`마함세트 ${name(c.code)}`, () => this.respond(encodeIdle(4, i))));
-        p.poschange.forEach((c, i) => add(`표시변경 ${name(c.code)}`, () => this.respond(encodeIdle(2, i))));
-        p.activate.forEach((c, i) => add(`▶ ${withEff(c.code, c.desc)}`, () => this.respond(encodeIdle(5, i)), 'primary'));
+        if (p.summon.length) {
+          section('일반 소환');
+          p.summon.forEach((c, i) => add(`소환 ${name(c.code)}`, () => this.respond(encodeIdle(0, i))));
+        }
+        if (p.spsummon.length) {
+          section('특수 소환');
+          p.spsummon.forEach((c, i) => add(`특수소환 ${name(c.code)}`, () => this.respond(encodeIdle(1, i))));
+        }
+        if (p.activate.length) {
+          section('발동');
+          p.activate.forEach((c, i) =>
+            add(`▶ ${withEff(c.code, c.desc)}`, () => this.respond(encodeIdle(5, i)), 'primary'),
+          );
+        }
+        if (p.mset.length || p.sset.length) {
+          section('세트');
+          p.mset.forEach((c, i) => add(`세트 ${name(c.code)}`, () => this.respond(encodeIdle(3, i))));
+          p.sset.forEach((c, i) => add(`마함세트 ${name(c.code)}`, () => this.respond(encodeIdle(4, i))));
+        }
+        if (p.poschange.length) {
+          section('표시 변경');
+          p.poschange.forEach((c, i) => add(`표시변경 ${name(c.code)}`, () => this.respond(encodeIdle(2, i))));
+        }
+        section('페이즈');
         if (p.toBp) add('배틀 페이즈 →', () => this.respond(encodeIdle(6, 0)));
         if (p.canShuffle) add('패 셔플', () => this.respond(encodeIdle(8, 0)));
         if (p.toEp) add('턴 종료', () => this.respond(encodeIdle(7, 0)), 'primary');
@@ -864,10 +903,19 @@ export class DuelScreen {
       }
       case 'battle': {
         title(`배틀 페이즈 · ${p.player === this.myPlayer ? '내 차례' : '상대 차례'}`);
-        p.activate.forEach((c, i) => add(`▶ ${withEff(c.code, c.desc)}`, () => this.respond(encodeBattle(0, i)), 'primary'));
-        p.attack.forEach((c, i) =>
-          add(`공격 ${name(c.code)}${p.direct[i] ? ' (직접)' : ''}`, () => this.respond(encodeBattle(1, i))),
-        );
+        if (p.activate.length) {
+          section('발동');
+          p.activate.forEach((c, i) =>
+            add(`▶ ${withEff(c.code, c.desc)}`, () => this.respond(encodeBattle(0, i)), 'primary'),
+          );
+        }
+        if (p.attack.length) {
+          section('공격');
+          p.attack.forEach((c, i) =>
+            add(`공격 ${name(c.code)}${p.direct[i] ? ' (직접)' : ''}`, () => this.respond(encodeBattle(1, i))),
+          );
+        }
+        section('페이즈');
         if (p.toM2) add('메인2 →', () => this.respond(encodeBattle(2, 0)));
         if (p.toEp) add('턴 종료', () => this.respond(encodeBattle(3, 0)), 'primary');
         break;

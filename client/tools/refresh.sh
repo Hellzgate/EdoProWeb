@@ -28,8 +28,40 @@ if ! "$PY" "$HERE/sync-data.py" --out "$TMP" >>"$LOG" 2>&1; then
   exit 1
 fi
 
+# 공식 EDOPro 스크립트(수동 배치)는 sync-data 가 만들지 않는다 → 기존 것을 복사해 유지한다.
+if [ -d "$OUT/script/edopro-base" ]; then
+  mkdir -p "$TMP/script"
+  cp -a "$OUT/script/edopro-base" "$TMP/script/" 2>/dev/null || true
+fi
+# index.json 다시 만들기 — 우선순위: delta-bagooska → expansions-2 → edopro-base → 나머지
+"$PY" - "$TMP/script" "$TMP/data-meta.json" >>"$LOG" 2>&1 <<'PY'
+import json, os, sys
+root = sys.argv[1]
+order = ["delta-bagooska", "expansions-2", "edopro-base"]
+dirs = [d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))]
+order += [d for d in dirs if d not in order]
+idx = {}
+for d in order:
+    p = os.path.join(root, d)
+    for f in os.listdir(p):
+        if f.endswith(".lua"):
+            idx.setdefault(f, d)
+with open(os.path.join(root, "index.json"), "w", encoding="utf-8") as f:
+    json.dump(idx, f, ensure_ascii=False, separators=(",", ":"))
+try:
+    meta_path = sys.argv[2]
+    with open(meta_path, encoding="utf-8") as f:
+        meta = json.load(f)
+    meta.setdefault("counts", {})["script"] = len(idx)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=1)
+except Exception as e:
+    print("meta update failed:", e)
+print("script index", len(idx))
+PY
+
 # 항목별 교체 (마운트 루트는 건드리지 않는다)
-for item in cards.json data-meta.json servers.json urls.json script lflists puzzles; do
+for item in cards.json effectstrings.json data-meta.json servers.json urls.json script lflists puzzles; do
   [ -e "$TMP/$item" ] || continue
   rm -rf "$OUT/$item.old"
   [ -e "$OUT/$item" ] && mv "$OUT/$item" "$OUT/$item.old"

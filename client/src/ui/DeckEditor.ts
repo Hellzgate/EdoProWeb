@@ -114,18 +114,22 @@ export class DeckEditor {
 
     ($('dk-import') as HTMLInputElement).addEventListener('change', async (e) => {
       const f = (e.target as HTMLInputElement).files?.[0];
-      if (!f) return;
-      try {
-        const parsed = parseYdkDeck(await f.text());
-        this.deck = { main: parsed.main, extra: parsed.extra, side: parsed.side };
-        ($('dk-name') as HTMLInputElement).value = f.name.replace(/\.ydk$/i, '');
-        this.save();
-        this.refresh();
-        this.hint(`가져옴: ${f.name} — 메인 ${parsed.main.length} · 엑스트라 ${parsed.extra.length} · 사이드 ${parsed.side.length}`);
-      } catch (err) {
-        this.hint(`가져오기 실패: ${(err as Error).message}`);
-      }
+      if (f) await this.importFile(f);
       (e.target as HTMLInputElement).value = '';
+    });
+    // 끌어다 놓기 — .ydk 를 덱 편집기에 바로
+    this.root.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      this.root.style.outline = '2px solid rgba(232,200,122,0.35)';
+    });
+    this.root.addEventListener('dragleave', () => {
+      this.root.style.outline = '';
+    });
+    this.root.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      this.root.style.outline = '';
+      const f = (e as DragEvent).dataTransfer?.files?.[0];
+      if (f) await this.importFile(f);
     });
 
     $('dk-export').addEventListener('click', () => this.exportYdk());
@@ -143,6 +147,21 @@ export class DeckEditor {
       this.save();
       this.refresh();
     });
+  }
+
+  /** .ydk 읽기 — 파일 선택/끌어다 놓기 공용 */
+  private async importFile(f: File): Promise<void> {
+    try {
+      const parsed = parseYdkDeck(await f.text());
+      this.deck = { main: parsed.main, extra: parsed.extra, side: parsed.side };
+      (this.root.querySelector('#dk-name') as HTMLInputElement).value = f.name.replace(/\.ydk$/i, '');
+      this.save();
+      this.refresh();
+      this.hint(`가져옴: ${f.name} — 메인 ${parsed.main.length} · 엑스트라 ${parsed.extra.length} · 사이드 ${parsed.side.length}`);
+      this.renderZones();
+    } catch (err) {
+      this.hint(`가져오기 실패: ${(err as Error).message}`);
+    }
   }
 
   /** 덱을 localStorage 에 보관 — 로컬 듀얼/온라인 패널이 그대로 사용한다 */

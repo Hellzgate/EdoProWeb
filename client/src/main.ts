@@ -38,12 +38,19 @@ let names: string[] = [];
 let fileName = '';
 let timer: number | null = null;
 let speed = 20;
+/** 턴 시작 패킷 위치(MSG_NEW_TURN 다음 인덱스) */
+let turnAt: number[] = [];
+/** 마지막 렌더의 레이아웃/자리 — 호버 확대용 */
+let lastLayout: ReturnType<typeof layoutField> | null = null;
+let lastSelf = 0;
 
 function stageSize(): { w: number; h: number } {
   const el = $('stage');
-  const w = Math.max(380, el.clientWidth);
+  const parent = el.parentElement?.clientWidth ?? el.clientWidth;
   const avail = window.innerHeight - el.getBoundingClientRect().top - 18;
-  return { w, h: Math.round(Math.max(380, Math.min(900, w * 0.8, Math.max(400, avail)))) };
+  // 필드는 10:8 — 가로로 넓은 화면에서도 **매트 비율에 맞춰** 가운데에 둔다
+  const w = Math.max(380, Math.min(parent, Math.max(420, avail) * 1.25));
+  return { w, h: Math.round(w * 0.8) };
 }
 
 function setup(): void {
@@ -51,11 +58,65 @@ function setup(): void {
   fx = $<HTMLCanvasElement>('fx').getContext('2d')!;
   window.addEventListener('resize', resize);
   resize();
+
+  // 카드 확대 — 필드 카드 위에 마우스를 올리면 원본 이미지
+  const stage = $('stage');
+  const zoom = document.createElement('img');
+  zoom.id = 'zoom';
+  zoom.alt = '';
+  zoom.style.cssText =
+    'position:absolute;width:196px;max-height:78%;object-fit:contain;border-radius:8px;' +
+    'border:1px solid rgba(232,200,122,.5);box-shadow:0 8px 28px rgba(0,0,0,.6);' +
+    'pointer-events:none;opacity:0;transition:opacity 90ms ease;background:#0a0b0d';
+  stage.appendChild(zoom);
+  stage.addEventListener('mousemove', (e) => hoverCard(e, zoom));
+  stage.addEventListener('mouseleave', () => {
+    zoom.style.opacity = '0';
+  });
+}
+
+function hoverCard(e: MouseEvent, img: HTMLImageElement): void {
+  if (!lastLayout || !state) return;
+  const r = $('stage').getBoundingClientRect();
+  const x = e.clientX - r.left;
+  const y = e.clientY - r.top;
+  const show = (code: number, side: number, i: number, rect: { x: number; y: number; w: number; h: number }, set: boolean) => {
+    // 상대의 뒷면 카드는 정체를 숨긴다
+    if (set && side !== lastSelf) return false;
+    if (code <= 0) return false;
+    img.src = `/data/pics/${code}.jpg`;
+    img.style.left = x > r.width / 2 ? '12px' : `${Math.max(12, r.width - 212)}px`;
+    img.style.top = '50%';
+    img.style.transform = 'translateY(-50%)';
+    img.style.opacity = '1';
+    void rect;
+    return true;
+  };
+  for (let side = 0; side <= 1; side++) {
+    for (let i = 0; i < 7; i++) {
+      const z = lastLayout.zones[`m${side}-${i}`];
+      if (!z || x < z.x || x > z.x + z.w || y < z.y || y > z.y + z.h) continue;
+      const code = state.mzone[side][i] ?? 0;
+      const set = ((state.mpos[side]?.[i] ?? 0) & 0x8) !== 0;
+      if (show(code, side, i, z, set)) return;
+    }
+    for (let i = 0; i < 6; i++) {
+      const z = lastLayout.zones[`s${side}-${i}`];
+      if (!z || x < z.x || x > z.x + z.w || y < z.y || y > z.y + z.h) continue;
+      const code = state.szone[side][i] ?? 0;
+      const set = ((state.spos[side]?.[i] ?? 0) & 0x8) !== 0;
+      if (show(code, side, i, z, set)) return;
+    }
+  }
+  img.style.opacity = '0';
 }
 
 function resize(): void {
   const { w, h } = stageSize();
-  $('stage').style.height = h + 'px';
+  const el = $('stage');
+  el.style.width = w + 'px';
+  el.style.margin = '0 auto';
+  el.style.height = h + 'px';
   gl.resize(w, h);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const c = $<HTMLCanvasElement>('fx');
@@ -72,6 +133,8 @@ function draw(): void {
   const self = state && (state.me === 0 || state.me === 1) ? state.me : 0;
   const base = layoutField(w, h);
   const layout = self === 1 ? mirrorField(base) : base;
+  lastLayout = layout;
+  lastSelf = self;
   gl.draw([]);
 
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -136,6 +199,10 @@ async function load(files: FileList | null): Promise<void> {
   core = new ReplayCore(packets);
   names = nm;
   fileName = f.name;
+  turnAt = [];
+  packets.forEach((p, i) => {
+    if (p.message === 40) turnAt.push(i + 1);
+  });
   core.on('state', (st) => {
     state = st;
     draw();
@@ -237,6 +304,18 @@ function boot(): void {
   $('play').addEventListener('click', togglePlay);
   $('step').addEventListener('click', () => core?.step());
   $('back').addEventListener('click', () => core?.seek((core?.cursor ?? 0) - 1));
+  $('prev-turn').addEventListener('click', () => {
+    if (!core) return;
+    const c = core.cursor;
+    const t = turnAt.filter((x) => x < c - 1).pop() ?? 0;
+    core.seek(t);
+  });
+  $('next-turn').addEventListener('click', () => {
+    if (!core) return;
+    const c = core.cursor;
+    const t = turnAt.find((x) => x > c) ?? core.length;
+    core.seek(t);
+  });
   $('seek').addEventListener('input', (e) => core?.seek(Number((e.target as HTMLInputElement).value)));
   $<HTMLInputElement>('speed').addEventListener('input', (e) => {
     speed = Number((e.target as HTMLInputElement).value);

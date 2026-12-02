@@ -15,7 +15,7 @@ import { RemoteCore, type RemoteStatus, type RoomState } from '../core/RemoteCor
 import { defaultHostInfo } from '../proto/hostInfo.ts';
 import { splitGameMessages } from '../proto/serverPackets.ts';
 import { parseYdkDeck, deckSummary, validateDeck, type YdkDeck } from '../data/ydk.ts';
-import { cardById, loadCards } from '../data/carddb.ts';
+import { cardById, isExtraDeck, loadCards } from '../data/carddb.ts';
 import { MSG_NAME } from '../engine/msg.ts';
 import { phaseName } from '../engine/state.ts';
 
@@ -65,7 +65,7 @@ export class OnlinePanel {
   // ── UI ──────────────────────────────────────────────────
   private render(): void {
     this.root.innerHTML = `
-      <div style="display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:14px;align-items:start">
+      <div class="online-grid">
         <div class="panel">
           <div class="row" style="margin-bottom:8px">
             <span class="tag">서버</span>
@@ -157,6 +157,11 @@ export class OnlinePanel {
             <button id="ol-save-replay" disabled>리플레이 저장</button>
           </div>
           <div class="tag" id="ol-hint" style="margin-top:6px"></div>
+          <div id="ol-rematch" class="row hidden" style="margin-top:8px">
+            <span class="tag">재대결 요청</span>
+            <button id="ol-rematch-yes" class="primary">재대결</button>
+            <button id="ol-rematch-no">나가기</button>
+          </div>
           <div id="ol-lan-row" style="display:none;margin-top:6px">
             <a id="ol-lan" class="tag" style="color:#9cf0b0" target="_top"></a>
             <span class="tag"> ← HTTPS에서 WS가 막히면 이 링크로</span>
@@ -181,6 +186,10 @@ export class OnlinePanel {
             <span class="tag" id="ol-rooms-info">—</span>
           </div>
           <div class="row" id="ol-rooms-list" style="flex-wrap:wrap;gap:6px"></div>
+          <div class="row" style="margin-top:6px">
+            <input id="ol-chat" type="text" placeholder="메시지 (Enter)" style="flex:1;min-width:120px" />
+            <button id="ol-send">보내기</button>
+          </div>
         </div>
       </div>
 
@@ -224,6 +233,29 @@ export class OnlinePanel {
         () => this.hint(`방 문자열 복사됨: ${s}`),
         () => this.hint(`복사 실패 — 직접 선택하세요: ${s}`),
       );
+    });
+    $('ol-rematch-yes').addEventListener('click', () => {
+      this.core?.rematch(true);
+      this.log('재대결 수락');
+    });
+    $('ol-rematch-no').addEventListener('click', () => {
+      this.core?.rematch(false);
+      this.leave();
+    });
+    const sendChat = (): void => {
+      const el = this.root.querySelector('#ol-chat') as HTMLInputElement | null;
+      const text = el?.value.trim() ?? '';
+      if (!text) return;
+      if (!this.core) {
+        this.hint('먼저 접속하세요.');
+        return;
+      }
+      this.core.say(text);
+      el!.value = '';
+    };
+    $('ol-send').addEventListener('click', sendChat);
+    $('ol-chat').addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') sendChat();
     });
     $('ol-rooms').addEventListener('click', () => void this.refreshRooms());
     $('ol-save-replay').addEventListener('click', () => this.saveReplay());
@@ -335,9 +367,9 @@ export class OnlinePanel {
     this.duelHandedOff = false;
     core.onRoom((r) => {
       this.renderRoom(r);
-      if (r.status === 'duel' && !this.duelHandedOff && (r.selfPos === 0 || r.selfPos === 1) && this.opts.onDuel) {
+      if (r.status === 'duel' && !this.duelHandedOff && (r.selfPos === 0 || r.selfPos === 1 || r.selfPos === 7) && this.opts.onDuel) {
         this.duelHandedOff = true;
-        this.log(`듀얼 시작 — 보드로 이동합니다 (P${r.selfPos + 1} 시점)`);
+        this.log(`듀얼 시작 — 보드로 이동합니다 (${r.selfPos === 7 ? '관전' : `P${r.selfPos + 1} 시점`})`);
         this.opts.onDuel(core);
       }
     });
@@ -516,13 +548,23 @@ export class OnlinePanel {
       }
       for (const r of rooms) {
         const id = Number(r.roomid ?? r.id ?? 0);
-        const name = String(r.roomname ?? r.name ?? '');
+        const rawName = String(r.roomnotes ?? r.roomname ?? r.name ?? '').split(' (')[0].trim();
+        const name = rawName || `room ${id}`;
         const users = Number(r.users ?? 0);
         const b = document.createElement('button');
         b.textContent = `#${id} ${name}${users ? ` (${users})` : ''}`;
         b.addEventListener('click', () => {
-          (this.root.querySelector('#ol-room') as HTMLInputElement).value = String(id);
-          this.hint(`방 #${id} 선택됨 — [접속] 을 누르세요.`);
+          const sel = (this.root.querySelector('#ol-server') as HTMLSelectElement | null)?.value ?? 'nas2';
+          if (sel === 'nas2') {
+            // 7914 프론트는 **방 이름**으로 참가한다
+            const rn = this.root.querySelector('#ol-rname') as HTMLInputElement;
+            rn.value = name;
+            rn.dispatchEvent(new Event('input', { bubbles: true }));
+            this.hint(`7914: 방 이름 "${name}" 선택됨 — [접속] 을 누르세요.`);
+          } else {
+            (this.root.querySelector('#ol-room') as HTMLInputElement).value = String(id);
+            this.hint(`7911: 방 #${id} 선택됨 — [접속] 을 누르세요.`);
+          }
         });
         box.appendChild(b);
       }
@@ -598,9 +640,14 @@ export class OnlinePanel {
           b.addEventListener('click', () => this.moveSide(key, code, to));
           row.appendChild(b);
         };
-        if (key !== 'main') mk('메인', 'main');
-        if (key !== 'extra') mk('엑덱', 'extra');
-        if (key !== 'side') mk('사이드', 'side');
+        if (key === 'side') {
+          // 사이드 → 원래 들어갈 곳(엑덱 카드인지)으로
+          const c = cardById(code);
+          if (c && isExtraDeck(c)) mk('엑덱', 'extra');
+          else mk('메인', 'main');
+        } else {
+          mk('사이드', 'side');
+        }
         box.appendChild(row);
       }
       cols.appendChild(box);
@@ -698,7 +745,8 @@ export class OnlinePanel {
     }
   }
 
-  private saveReplay(): void {    if (!this.replay) return;
+  private saveReplay(): void {
+    if (!this.replay) return;
     const blob = new Blob([this.replay as BlobPart], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -712,6 +760,7 @@ export class OnlinePanel {
   // ── 표시 ────────────────────────────────────────────────
   private renderRoom(r: RoomState): void {
     this.set('ol-status', statusLabel(r.status));
+    (this.root.querySelector('#ol-rematch') as HTMLElement | null)?.classList.toggle('hidden', !r.rematch);
     if (r.status === 'siding') this.openSide();
     else if (this.sideDeck) this.closeSide();
     if (r.host) {
@@ -726,6 +775,10 @@ export class OnlinePanel {
       .join('  |  ');
     this.set('ol-slots', slots || '—');
     this.set('ol-watch', String(r.watchers));
+    const startBtn = this.root.querySelector('#ol-start') as HTMLButtonElement | null;
+    if (startBtn) startBtn.disabled = !r.isHost || r.status === 'duel';
+    const surrBtn = this.root.querySelector('#ol-surrender') as HTMLButtonElement | null;
+    if (surrBtn) surrBtn.disabled = r.status !== 'duel';
     if (r.error) this.log(`서버: ${r.error}`);
   }
 
