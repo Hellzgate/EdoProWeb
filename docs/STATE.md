@@ -3,7 +3,23 @@
 > 새 세션은 **이 파일만 읽고** 이어서 시작한다. (2026-11-17 기준 · 배포 `edopro-client:0.7.8`)
 > 최신 커밋: `2bda383`(LocalCore) 이후 → 이번 작업분 커밋 예정.
 
-## 0. 2026-12-02 — P3 프로토콜 계층 착수 (완료분)
+## 0. 2026-12-02 — 참고 자료 조사 결과 (P3 방향 수정)
+
+조사 문서: **`docs/REFERENCES.md`**
+
+| 결론 | 내용 |
+|---|---|
+| 서버 | **새로 만들지 않는다.** 기존 Multirole/공식 PI 서버 + `edopro_web`의 **WS⇄TCP 프록시(의존성 0)** 로 붙인다 |
+| 대안 서버 | `EDOpro-server-ts` — **WS로 EDOPro 프로토콜 직결**(방·재접속·매칭 포함). 단 LICENSE 파일 없음 → **실행만** |
+| 클라이언트 | `edopro_web`의 `lib/protocol`(360줄) + `lib/game/duel.ts`(1,945줄) 포팅이 내가 만든 `proto`보다 넓다 (AGPL 호환) |
+| 엔진/메시지 | `koishipro-core.js`(MIT) · `ygopro-msg-encode`(MIT) · `ygopro-yrp-encode` |
+| 내 `proto` 모듈 | **프레이밍/전송만 유지**, HostInfo·메시지·게임 모델은 대체 예정 (`src/proto/index.ts` 머리말 참고) |
+
+클론: `D:\rea-out\edopro-web\refs\{edopro_web,EDOpro-server-ts,ocgcore-wasm,koishipro-core.js,YGO-WASM}`
+
+---
+
+## 0-1. 2026-12-02 — P3 프로토콜 계층 착수 (완료분)
 
 온라인 대전의 **바이트 계약**을 UI/코어와 분리해 먼저 고정했다. 상세: **`docs/PROTOCOL-ONLINE.md`**
 

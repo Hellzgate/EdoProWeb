@@ -1,6 +1,11 @@
 /**
  * 온라인 프로토콜 모듈 진입점 (P3 — RemoteCore).
  *
+ * ⚠ 2026-12-02 조사 결과(`docs/REFERENCES.md` §5): 이 모듈은 **프레이밍/전송 계층만**
+ *   회귀 자산으로 유지하고, HostInfo·메시지·게임 모델은 `ygovfproject/edopro_web` 의
+ *   `web/src/lib/protocol` + `lib/game/duel.ts` 포팅으로 대체할 예정이다.
+ *   (근거: 그쪽이 68B HostInfo 왕복·에러·챗2·1,945줄 duel 모델까지 이미 갖고 있다)
+ *
  *   opcodes.ts        EDOPro 41.0.2 상수 (정본: gframe/network.h)
  *   binary.ts         LE 리더/라이터, UTF-16 고정 필드
  *   packets.ts        `[u16 len][u8 opcode][payload]` 프레이머
