@@ -159,7 +159,7 @@ describe('RemoteCore', () => {
     const { core, socket } = harness();
     socket.open();
     socket.deliver(joinGameFrame());
-    socket.deliver(encodePacket(STOC.TYPE_CHANGE, new Uint8Array([1]))); // 내 자리 = 1
+    socket.deliver(encodePacket(STOC.TYPE_CHANGE, new Uint8Array([0x11]))); // 내 자리 = 1 (호스트 비트)
     expect(core.roomState.selfPos).toBe(1);
 
     const limit = (player: number) =>
@@ -197,10 +197,11 @@ describe('RemoteCore', () => {
     const { core, socket } = harness();
     socket.open();
     socket.deliver(joinGameFrame());
-    socket.deliver(encodePacket(STOC.TYPE_CHANGE, new Uint8Array([OBSERVER_POS])));
+    socket.deliver(encodePacket(STOC.TYPE_CHANGE, new Uint8Array([OBSERVER_POS]))); // 관전(0x07)
     const before = socket.sent.length;
     socket.deliver(encodePacket(STOC.TIME_LIMIT, new Uint8Array([0, 0, 0x2c, 0x01])));
     expect(socket.sent.length).toBe(before);
     expect(core.roomState.selfPos).toBe(OBSERVER_POS);
   });
 });
+

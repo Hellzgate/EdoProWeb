@@ -114,13 +114,14 @@ client/src/proto/
 | `JOIN_GAME` | `HostInfo` (68/20) |
 | `CREATE_GAME` | `u32 gameid` |
 | `TIME_LIMIT` | `{u8 player; u16 left}` — **정렬 4B**, 구형 packed 3B 도 허용 |
-| `HS_PLAYER_ENTER` | `u16 name[20]` + `u8 pos` (pos 오프셋은 정렬/packed 모두 40) |
+| `HS_PLAYER_ENTER` | `u16 name[20]` + `u8 pos` (pos 오프셋 40). **실측 42B**(구조체 정렬 2 — 1바이트 꼬리 패딩). 41B packed 도 허용 |
 | `HS_PLAYER_CHANGE` | `u8 status` = `pos<<4 | state` (state 9=READY, a=NOTREADY, 8=OBSERVE, b=LEAVE) |
 | `HS_WATCH_CHANGE` | `u16 count` |
-| `TYPE_CHANGE` | `u8 type` (0..5 플레이어, 7 관전) |
+| `TYPE_CHANGE` | `u8` = **`0x10 \| pos`** (상위 니블 = 호스트 비트). pos 0..5, 7=관전 — 실측 확인 |
 | `ERROR_MSG` | `u8 type` + (join/deck/version 상세) — 정렬 시 코드는 offset 4 |
 | `HAND_RESULT` / `TP_RESULT` | `u8 ×2` / `u8` |
 | `GAME_MSG` | 아래 §6 |
+| `HOST_INFO.sizes` | Multirole 은 `max=0` 을 보낸다(미사용) → 0 은 "제한 없음/미정"으로 해석 |
 | `REPLAY` | 리플레이 원본 바이트(캡처 대상) |
 
 ---
@@ -247,12 +248,22 @@ neos(ocg1103nexus) 분석에서 가져온 **의미론**만 반영했다(코드 �
 - 종료 후 **[리플레이 저장]** → 서버가 보낸 원본 바이트 다운로드
 - 딥링크: `index.html#online` (탭 전환은 `activate()` 한 곳으로 통일)
 
-### 12.3 아직 안 되는 것 (의도)
+### 12.3 보드 연결·사이드·재접속·로비 (2026-12-02 추가)
 
-- 프롬프트를 **보드에서 클릭해 응답**하는 것 → `DuelScreen`(WebGL)과 연결 필요
-- 사이드 교환 UI · 재접속 자동 복원
-- 방 목록(로비) — 서버 `getrooms` HTTP 는 아직 안 붙임
-- 실제 서버와의 캡처 대조 — 다음 단계(`docs/REFERENCES.md` §7)
+| 기능 | 구현 |
+|---|---|
+| 보드 연결 | `DUEL_START` + 내 자리 **P1(0)** → `DuelScreen.attachRemote(core)` 로 자동 전환. 프롬프트는 기존 보드 클릭 UI 재사용 |
+| P2 시점 | **미지원** — 패널에 안내만 표시(보드는 P1 기준 좌표계) |
+| 사이드 | `CHANGE_SIDE` 후 **[사이드 제출]** = 현재 덱 그대로 `CTOS_UPDATE_DECK` |
+| 재접속 | **[재접속]** = 동결된 G1 덱으로 같은 방 재인증(`RemoteCore.reconnect()`) |
+| 로비 | 프록시의 `/api/servers/<id>/rooms` 를 읽어 방 버튼 표시 → 클릭하면 방 번호 채움 |
+| 리플레이 | 종료 시 `STOC_REPLAY` 원본을 **[리플레이 저장]**(온라인) 으로 내려받음 |
+
+### 12.4 아직 안 되는 것 (의도)
+
+- P2 시점 보드(좌우 반전 렌더) · 사이드 **카드 편집** UI(현재는 그대로 재제출)
+- 재접속 후 서버가 요구하는 G1 재제출 타이밍 자동화
+- 방 목록 자동 갱신(수동 [새로고침])
 
 ### 12.4 검증(실측)
 
@@ -262,3 +273,47 @@ neos(ocg1103nexus) 분석에서 가져온 **의미론**만 반영했다(코드 �
 | `npm test` | **42 passed** (proto 23 · transport 7 · remote 9 · replay 3) |
 | `npm run build` | 성공 · `index-*.js` **97.84 kB** (gzip 34.29 kB) |
 | UI 스모크 | `#online` 딥링크로 패널 렌더 확인(스크린샷 `D:\rea-out\_tmp\edweb-online.png`) |
+
+---
+
+## 13. 실서버 대조 — NAS Multirole (2026-12-02 실측)
+
+`client/tools/capture-online.mjs` + `edopro_web`의 WS⇄TCP 프록시로 **실제 Multirole(192.168.0.4:7911)** 과
+대화해 바이트를 캡처했다. 캡처: `captures/multirole-*.json` (원본 hex 포함)
+
+### 13.1 실측 패킷
+
+| 순서 | 패킷 | 크기 | 값 |
+|---|---|---|---|
+| 1 | `CTOS_PLAYER_INFO` → | 40 | `CAPTURE` (UTF-16) |
+| 2 | `CTOS_CREATE_GAME` → | 348 | HostInfo(mode 0, MR5, LP 8000, 240초) |
+| 3 | `STOC_CREATE_GAME` ← | 4 | `01 00 00 00` (gameid 1) |
+| 4 | `STOC_JOIN_GAME` ← | **68** | lflist 0 · rule 0 · mode 0 · duel_rule **5** · LP **8000** · hand 5 · draw 1 · time **240** · team 1v1 · bestOf 1 · **handshake 0xF1016201** · client **41.0** / core **11.0** |
+| 5 | `STOC_HS_PLAYER_ENTER` ← | **42** | name(40) + pos(1) + 패딩(1) |
+| 6 | `STOC_HS_PLAYER_CHANGE` ← | 1 | `0x0a` = pos 0 · NOTREADY |
+| 7 | `STOC_TYPE_CHANGE` ← | 1 | **`0x10`** = pos 0 + **호스트 비트** |
+
+### 13.2 캡처로 **고친** 것
+
+| 이전 가정 | 실측 | 조치 |
+|---|---|---|
+| `TYPE_CHANGE` = pos (0..7) | `0x10 \| pos` (호스트 비트) | `parseTypeChange` → `{pos, isHost, raw}` 로 수정 |
+| `HS_PLAYER_ENTER` = 44B(정렬 4) 또는 41B | **42B**(정렬 2) | 문서·테스트 정정(파서는 pos 오프셋 40 이라 영향 없음) |
+| `sizes.max` 유효 | Multirole 은 `max=0` | 0 = 미정으로 해석(문서화) |
+
+### 13.3 재현
+
+```powershell
+# 1) 프록시 (refs/edopro_web/proxy, 의존성 0)
+node src/server.mjs D:\rea-out\edopro-web\captures\proxy-config.json
+#    → 127.0.0.1:7010, /api/servers/nas/connect , /api/servers/nas/rooms
+
+# 2) 캡처(방 하나를 만들고 5초 뒤 닫는다 — 서버에 빈 방이 잠깐 생김)
+cd client
+node tools/capture-online.mjs ws://127.0.0.1:7010/api/servers/nas/connect CAPTURE
+```
+
+### 13.4 남은 확인
+
+- 실제 **대전**(UPDATE_DECK → HS_READY → DUEL_START → GAME_MSG)은 상대가 필요해 아직 캡처하지 않았다.
+- `getrooms` 응답 스키마는 프록시를 통해 확인 가능(현재 방 0개).

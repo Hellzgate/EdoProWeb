@@ -213,6 +213,31 @@ export class RemoteCore implements ICore {
     return () => this.chatListeners.delete(cb);
   }
 
+  /** 현재 제출할 덱(사이드 교환·재접속에 그대로 쓴다) */
+  get currentDeck(): RemoteDeck {
+    return { main: [...this.deck.main], extra: [...this.deck.extra], side: [...this.deck.side] };
+  }
+
+  /**
+   * 재접속 — **동결된 G1 덱**으로 같은 방에 다시 들어간다(neos 분석의 세션 복원 규칙).
+   * 사이드 중 끊겨도 덱은 바뀌지 않는다(서버가 다시 요구하면 submitSide 로 제출).
+   */
+  reconnect(): void {
+    if (this.disposed) return;
+    this.ended = false;
+    this.pending = null;
+    this.transport.close();
+    this.transport = new OnlineTransport(this.opts.url, {
+      socketFactory: this.opts.socketFactory,
+      maxQueue: this.opts.maxQueue ?? 64,
+    });
+    this.transport.onPacket(this.needHandler);
+    this.transport.onState(this.stateHandler);
+    this.transport.onError((m) => this.fail(m));
+    this.setRoom({ status: 'connecting', error: undefined });
+    this.open();
+  }
+
   /** 온라인은 되감기 없음 */
   seek(): void {
     /* no-op */
@@ -350,9 +375,9 @@ export class RemoteCore implements ICore {
           break;
         }
         case STOC.TYPE_CHANGE: {
-          const { type } = parseTypeChange(body);
-          this.transport.setLocalPlayer(type);
-          this.setRoom({ selfPos: type, isHost: type === 0 });
+          const { pos, isHost } = parseTypeChange(body);
+          this.transport.setLocalPlayer(pos);
+          this.setRoom({ selfPos: pos, isHost });
           break;
         }
         case STOC.HS_PLAYER_ENTER: {
@@ -483,5 +508,7 @@ export class RemoteCore implements ICore {
 
 /** `NAME_UNITS` 재노출(테스트/UI 공용) */
 export { NAME_UNITS };
+
+
 
 

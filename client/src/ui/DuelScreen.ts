@@ -8,6 +8,7 @@
  */
 import { phaseName, type DuelState } from '../engine/state.ts';
 import { LocalCore, SYSTEM_SCRIPTS, type LocalDeck } from '../core/LocalCore.ts';
+import type { RemoteCore } from '../core/RemoteCore.ts';
 import { BoardRenderer } from '../render/BoardRenderer.ts';
 import { layoutField } from '../render/field.ts';
 import { drawBoard } from '../render/board.ts';
@@ -92,6 +93,10 @@ const ATTR_NAMES: Record<number, string> = {
 
 export class DuelScreen {
   private core: LocalCore | null = null;
+  /** 온라인(RemoteCore). 있으면 로컬 전용 기능(자동/체인/AI)은 꺼진다. */
+  private remote: RemoteCore | null = null;
+  /** 내 자리(0/1) — 로컬은 항상 0 */
+  private myPlayer = 0;
   private state: DuelState | null = null;
   private readonly scripts = new ScriptCache();
   private readonly cards = new Map<number, Card>();
@@ -169,7 +174,7 @@ export class DuelScreen {
   /* ---------------- 보드 클릭 (실제 듀얼처럼) ---------------- */
   private onClick(e: MouseEvent): void {
     if (!this.layout || !this.state || !this.prompt) return;
-    if (this.prompt.player !== 0) return;
+    if (this.prompt.player !== this.myPlayer) return;
     const stage = this.root.querySelector('#d-stage') as HTMLElement;
     const rect = stage.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -447,6 +452,54 @@ export class DuelScreen {
     core.on('error', (e) => this.pushLog(`오류: ${e.message}`));
   }
 
+  /**
+   * 온라인 코어를 이 화면에 붙인다 — 로컬과 **같은 보드/프롬프트 UI**를 재사용한다.
+   * 전제: 이미 시작된 RemoteCore. 카드 이름/공격력 표시용 카드 DB만 보장한다.
+   *
+   * 한계(문서화): 보드는 **내가 P1(자리 0)일 때** 기준이다. P2 로 입장하면
+   * 좌우가 뒤집혀 보이므로, 호출측에서 자리를 확인하고 P2 면 붙이지 않는다.
+   */
+  async attachRemote(core: RemoteCore): Promise<void> {
+    this.stop();
+    await this.ensureData();
+    this.remote = core;
+    this.myPlayer = core.roomState.selfPos === 7 ? 0 : core.roomState.selfPos;
+    this.started = true;
+    this.state = core.snapshot;
+    this.prompt = null;
+    this.log = [];
+    (this.$('d-start') as HTMLButtonElement).disabled = true;
+    (this.$('d-auto') as HTMLInputElement).disabled = true;
+    (this.$('d-save') as HTMLButtonElement).disabled = false;
+    (this.$('d-surrender') as HTMLButtonElement).disabled = false;
+    this.setupCanvas();
+    core.on('state', (st) => {
+      const prev = this.lastEvt;
+      this.lastEvt = st.lastEvent;
+      this.state = st;
+      if (this.lastEvt !== prev) this.soundFor(this.lastEvt);
+      this.render();
+    });
+    core.on('need', (n) => this.onNeed(n.type, n.payload));
+    core.on('end', ({ winner }) => {
+      this.pushLog(winner === null ? '듀얼 종료' : `승자 P${winner + 1}`);
+      this.render();
+    });
+    core.on('error', (e) => this.pushLog(`오류: ${e.message}`));
+    this.resize();
+    this.renderPrompt();
+    const lp = core.roomState.host ? `LP ${core.roomState.host.startLp}` : '';
+    this.pushLog(`온라인 듀얼 · 내 자리 P${this.myPlayer + 1} ${lp}`);
+    this.hint('온라인 진행 중');
+    this.render();
+  }
+
+  /** 온라인 코어 분리(패널에서 나갈 때) */
+  detachRemote(): void {
+    this.remote = null;
+    this.stop();
+  }
+
   /** 자동 정책용 컨텍스트(공격력 조회 + 상대 최고 공격력) */
   private autoCtx(): { atk: (c: number) => number; enemyAtk: number } {
     const atk = (code: number) => this.cards.get(code)?.atk ?? 0;
@@ -474,8 +527,10 @@ export class DuelScreen {
     if (ev.startsWith('RECOVER')) return playSfx('gainlp');
   }
 
-  private stop(): void {    this.core?.dispose();
+  private stop(): void {
+    this.core?.dispose();
     this.core = null;
+    this.remote = null;
     this.started = false;
     this.prompt = null;
     this.sel.clear();
@@ -488,6 +543,22 @@ export class DuelScreen {
 
   /** 현재까지의 패킷을 리플레이 뷰어 형식(.json)으로 저장 */
   private saveReplay(): void {
+    if (this.remote) {
+      const bytes = this.remote.takeReplay();
+      if (!bytes) {
+        this.pushLog('서버 리플레이를 아직 받지 못했습니다');
+        return;
+      }
+      const blob = new Blob([bytes as BlobPart], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `online-${Date.now()}.yrp`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      this.pushLog('온라인 리플레이 원본을 저장했습니다');
+      return;
+    }
     if (!this.core) return;
     const packets = this.core.recorded();
     if (!packets.length) {
@@ -527,14 +598,14 @@ export class DuelScreen {
     this.pushLog(`${p.kind}${'player' in p ? ` (P${p.player + 1})` : ''}`);
     this.renderPrompt();
 
-    // 체인 모드: off / pause(이번 턴) 이면 내 체인 요청을 자동 패스
-    if (p.kind === 'chain' && p.player === 0 && !p.forced && this.shouldAutoPass()) {
+    // 체인 모드: off / pause(이번 턴) 이면 내 체인 요청을 자동 패스 (온라인은 자동 금지)
+    if (!this.remote && p.kind === 'chain' && p.player === this.myPlayer && !p.forced && this.shouldAutoPass()) {
       window.setTimeout(() => this.respond(encodeIndex(-1)), 40);
       return;
     }
 
-    // 상대(또는 자동 모드) → 즉시 응답
-    const autoNow = p.player === 1 || this.auto;
+    // 로컬에서만 자동 응답(온라인은 반드시 사람이 응답)
+    const autoNow = !this.remote && (p.player !== this.myPlayer || this.auto);
     if (autoNow) {
       this.busy = true;
       window.setTimeout(() => {
@@ -553,12 +624,13 @@ export class DuelScreen {
   /** 모드 변경 직후, 이미 떠 있는 체인 프롬프트를 처리 */
   private maybeAutoPass(): void {
     const p = this.prompt;
-    if (!p || p.kind !== 'chain' || p.player !== 0 || p.forced) return;
+    if (this.remote) return;
+    if (!p || p.kind !== 'chain' || p.player !== this.myPlayer || p.forced) return;
     if (this.shouldAutoPass()) this.respond(encodeIndex(-1));
   }
 
   private respond(bytes: Uint8Array): void {
-    if (!this.core || !this.prompt) return;
+    if ((!this.core && !this.remote) || !this.prompt) return;
     const core = this.core;
     const prompt = this.prompt;
     void prompt;
@@ -568,7 +640,8 @@ export class DuelScreen {
     this.sel.clear();
     this.highlight = [];
     this.renderPrompt();
-    core.respond(bytes);
+    if (this.remote) this.remote.respond(bytes);
+    else core!.respond(bytes);
     this.render();
   }
 
@@ -876,7 +949,11 @@ export class DuelScreen {
       row('P2 (상대)', `LP ${s.lp[1]} · 덱 ${s.deck[1]} · 패 ${s.hand[1].length} · 묘지 ${s.grave[1].length} · 제외 ${s.banished[1].length}`) +
       row('턴 / 페이즈', `${s.turn} · ${phaseName(s.phase)}`) +
       row('마지막', s.lastEvent || '—') +
-      (this.core ? row('진단', `패킷 ${this.core.length} · RETRY ${this.core.retries} · 스크립트 ${this.scripts.size}`) : '');
+      (this.remote
+        ? row('진단', `온라인 · 내 자리 P${this.myPlayer + 1} · 수신 ${this.remote.length} 패킷`)
+        : this.core
+          ? row('진단', `패킷 ${this.core.length} · RETRY ${this.core.retries} · 스크립트 ${this.scripts.size}`)
+          : '');
   }
 
   private pushLog(msg: string): void {
@@ -950,3 +1027,4 @@ export function defaultDeck(cards: Map<number, Card>): LocalDeck {
   }
   return { main: main.slice(0, 40), extra: [] };
 }
+

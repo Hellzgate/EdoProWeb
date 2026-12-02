@@ -19,15 +19,23 @@ import { phaseName } from '../engine/state.ts';
 
 const EMPTY_DECK: YdkDeck = { main: [], extra: [], side: [] };
 
+export interface OnlinePanelOptions {
+  /** 내가 P1(자리 0)로 듀얼이 시작될 때 보드 화면으로 넘긴다. */
+  onDuel?: (core: RemoteCore) => void;
+}
+
 export class OnlinePanel {
   private readonly root: HTMLElement;
+  private readonly opts: OnlinePanelOptions;
+  private duelHandedOff = false;
   private core: RemoteCore | null = null;
   private deck: YdkDeck = EMPTY_DECK;
   private deckName = '';
   private replay: Uint8Array | null = null;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, opts: OnlinePanelOptions = {}) {
     this.root = root;
+    this.opts = opts;
     this.render();
     this.bind();
   }
@@ -52,12 +60,22 @@ export class OnlinePanel {
         <button id="ol-connect" class="primary">접속</button>
       </div>
       <div class="row">
+        <span class="tag">방 목록</span>
+        <input id="ol-rooms-url" type="text" style="min-width:280px" placeholder="http://127.0.0.1:7010/api/servers/nas/rooms" />
+        <button id="ol-rooms">새로고침</button>
+        <span class="tag" id="ol-rooms-info">—</span>
+      </div>
+      <div class="row" id="ol-rooms-list" style="flex-wrap:wrap;gap:6px"></div>
+
+      <div class="row">
         <span class="tag">덱</span>
         <input id="ol-ydk" type="file" accept=".ydk" />
         <button id="ol-read">덱 읽기</button>
         <span class="tag" id="ol-deckinfo">—</span>
         <button id="ol-ready">준비</button>
         <button id="ol-start">방장 시작</button>
+        <button id="ol-side">사이드 제출</button>
+        <button id="ol-reconnect">재접속</button>
         <button id="ol-surrender">항복</button>
         <button id="ol-leave">나가기</button>
       </div>
@@ -90,6 +108,7 @@ export class OnlinePanel {
     $('ol-start').addEventListener('click', () => this.core?.startDuel());
     $('ol-surrender').addEventListener('click', () => this.core?.surrender());
     $('ol-read').addEventListener('click', () => void this.readDeck());
+    $('ol-rooms').addEventListener('click', () => void this.refreshRooms());
     $('ol-save-replay').addEventListener('click', () => this.saveReplay());
   }
 
@@ -136,7 +155,18 @@ export class OnlinePanel {
     }
 
     const core = this.core;
-    core.onRoom((r) => this.renderRoom(r));
+    this.duelHandedOff = false;
+    core.onRoom((r) => {
+      this.renderRoom(r);
+      if (r.status === 'duel' && !this.duelHandedOff && r.selfPos === 0 && this.opts.onDuel) {
+        this.duelHandedOff = true;
+        this.log('듀얼 시작 — 보드로 이동합니다 (P1 시점)');
+        this.opts.onDuel(core);
+      }
+      if (r.status === 'duel' && r.selfPos === 1) {
+        this.hint('P2 로 입장했습니다 — 보드는 P1 시점만 지원합니다(다음 단계). 이 패널에서 진행하세요.');
+      }
+    });
     core.onChat((c) => this.log(`[${c.name || '시스템'}] ${c.text}`));
     core.on('state', (st) => {
       this.set('ol-lp', `${st.lp[0]} / ${st.lp[1]}`);
@@ -155,6 +185,63 @@ export class OnlinePanel {
       this.set('ol-replay', this.replay ? `${this.replay.length.toLocaleString()}B 캡처됨` : '없음');
     });
     core.on('error', (e) => this.log(`오류: ${e.message}`));
+  }
+
+  /** 서버 방 목록(프록시의 /api/servers/<id>/rooms)을 읽어 버튼으로 표시한다. */
+  private async refreshRooms(): Promise<void> {
+    const input = this.root.querySelector('#ol-rooms-url') as HTMLInputElement;
+    const url = input.value.trim();
+    const box = this.root.querySelector('#ol-rooms-list') as HTMLElement;
+    if (!url) {
+      this.hint('방 목록 URL 을 입력하세요(프록시의 /api/servers/<id>/rooms).');
+      return;
+    }
+    box.innerHTML = '';
+    try {
+      const res = await fetch(url, { headers: { accept: 'application/json' } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { rooms?: Array<Record<string, unknown>> };
+      const rooms = Array.isArray(data.rooms) ? data.rooms : [];
+      this.set('ol-rooms-info', `${rooms.length}개 방`);
+      if (!rooms.length) {
+        box.innerHTML = '<span class="tag">열린 방이 없습니다</span>';
+        return;
+      }
+      for (const r of rooms) {
+        const id = Number(r.roomid ?? r.id ?? 0);
+        const name = String(r.roomname ?? r.name ?? '');
+        const users = Number(r.users ?? 0);
+        const b = document.createElement('button');
+        b.textContent = `#${id} ${name}${users ? ` (${users})` : ''}`;
+        b.addEventListener('click', () => {
+          (this.root.querySelector('#ol-room') as HTMLInputElement).value = String(id);
+          this.hint(`방 #${id} 선택됨 — [접속] 을 누르세요.`);
+        });
+        box.appendChild(b);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.set('ol-rooms-info', '실패');
+      this.hint(`방 목록을 읽지 못했습니다: ${msg} (CORS/프록시 주소 확인)`);
+    }
+  }
+
+  /** 사이드 교환: 지금 덱(원본 그대로)을 다시 제출한다. */
+  private submitSide(): void {
+    if (!this.core) return;
+    this.core.submitSide(this.deck);
+    this.log(`사이드 제출 (${deckSummary(this.deck)})`);
+  }
+
+  /** 재접속: 동결된 G1 덱으로 다시 들어간다. */
+  private reconnect(): void {
+    if (!this.core) {
+      this.hint('먼저 접속하세요.');
+      return;
+    }
+    this.core.reconnect();
+    this.duelHandedOff = false;
+    this.log('재접속 시도(같은 덱으로 재인증)');
   }
 
   private leave(): void {
@@ -258,5 +345,6 @@ function statusLabel(s: RemoteStatus): string {
 function modeLabel(mode: number): string {
   return ['싱글', '매치', '태그', '릴레이', '임의'][mode] ?? `모드 ${mode}`;
 }
+
 
 

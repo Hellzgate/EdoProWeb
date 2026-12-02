@@ -23,3 +23,8 @@ client/public/data/
 
 # 로컬 조사용 클론(제품 저장소에 넣지 않는다)
 /refs/
+
+# 캡처 실행 부산물(설정·로그)은 로컬 전용
+/captures/proxy-config.json
+/captures/proxy.log*
+

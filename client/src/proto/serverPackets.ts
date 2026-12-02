@@ -90,9 +90,14 @@ export function parseHsWatchChange(payload: Uint8Array): { count: number } {
   return { count: new Reader(payload).u16() };
 }
 
-/** `STOC_TYPE_CHANGE` → 자리(0..5, 7=관전) */
-export function parseTypeChange(payload: Uint8Array): { type: number } {
-  return { type: new Reader(payload).u8() };
+/**
+ * `STOC_TYPE_CHANGE` — **상위 니블은 호스트 비트**다(실측: Multirole 이 0x10 | pos 를 보낸다).
+ *   pos    = type & 0x0f  (0..5 = 플레이어, 7 = 관전)
+ *   isHost = (type & 0x10) !== 0
+ */
+export function parseTypeChange(payload: Uint8Array): { pos: number; isHost: boolean; raw: number } {
+  const raw = new Reader(payload).u8();
+  return { pos: raw & 0x0f, isHost: (raw & 0x10) !== 0, raw };
 }
 
 export interface ErrorInfo {
@@ -253,3 +258,4 @@ export const HOST_INFO_MIN = HOST_INFO_LEGACY_SIZE;
 function readU32At(b: Uint8Array, at: number): number {
   return (b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16) | (b[at + 3]! << 24)) >>> 0;
 }
+

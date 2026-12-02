@@ -238,8 +238,11 @@ describe('STOC 디코더', () => {
     expect(parseHsPlayerChange(new Uint8Array([(2 << 4) | 9]))).toEqual({ pos: 2, state: 9 });
   });
 
-  it('TYPE_CHANGE = u8', () => {
-    expect(parseTypeChange(new Uint8Array([7]))).toEqual({ type: 7 });
+  it('TYPE_CHANGE = pos + 호스트 비트(0x10)', () => {
+    // 실측: Multirole 은 0x10 | pos 를 보낸다
+    expect(parseTypeChange(new Uint8Array([0x10]))).toEqual({ pos: 0, isHost: true, raw: 0x10 });
+    expect(parseTypeChange(new Uint8Array([0x11]))).toEqual({ pos: 1, isHost: true, raw: 0x11 });
+    expect(parseTypeChange(new Uint8Array([0x07]))).toEqual({ pos: 7, isHost: false, raw: 0x07 });
   });
 
   it('ERROR_MSG(DECK) 정렬 레이아웃', () => {
@@ -299,3 +302,4 @@ describe('STOC_GAME_MSG 분할', () => {
     expect(splitGameMessages(new Uint8Array(0))).toEqual([]);
   });
 });
+
