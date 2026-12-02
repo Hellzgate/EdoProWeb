@@ -13,7 +13,7 @@ import type { DuelState } from '../engine/state.ts';
 import { cardById } from '../data/carddb.ts';
 import { deckBack, extraBack, fieldImage } from './assets.ts';
 import { drawCard, drawHand } from './cards.ts';
-import type { FieldLayout } from './field.ts';
+import type { FieldLayout, Rect } from './field.ts';
 import { drawHud, drawPhaseBanner } from './hud.ts';
 import { INK, roundRect } from './theme.ts';
 
@@ -26,6 +26,8 @@ export interface BoardLabels {
   highlight?: string[];
   /** 존별 현재 값(공수/엑시즈 소재) — 엔진 조회 결과 */
   stats?: Map<string, { atk: number; def: number; overlays: number; counters: number }>;
+  /** 내 자리(0/1) — 손패/마함 앞면 판정. 기본 0. */
+  self?: number;
 }
 
 export function drawBoard(
@@ -50,6 +52,26 @@ export function drawBoard(
   }
 
   if (!s) return;
+  const self = labels.self ?? 0;
+
+  /* 1.5) 빈 존 격자 — 원본은 카드가 없어도 존 위치가 보인다 */
+  const outline = (r: Rect | undefined, kind: 'm' | 's' | 'e') => {
+    if (!r) return;
+    const w = Math.max(1, layout.cardW * 0.012);
+    roundRect(ctx, { x: r.x + w, y: r.y + w, w: r.w - w * 2, h: r.h - w * 2 }, 4);
+    ctx.strokeStyle =
+      kind === 'e' ? 'rgba(176,142,232,0.34)' : 'rgba(232,200,122,0.16)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = kind === 'e' ? 'rgba(120,92,180,0.06)' : 'rgba(255,255,255,0.018)';
+    ctx.fill();
+  };
+  for (let side = 0; side <= 1; side++) {
+    for (let i = 0; i < 5; i++) outline(layout.zones[`m${side}-${i}`], 'm');
+    for (let i = 0; i < 5; i++) outline(layout.zones[`s${side}-${i}`], 's');
+    outline(layout.zones[`s${side}-5`], 's');
+  }
+  for (let i = 5; i <= 6; i++) outline(layout.zones[`m0-${i}`], 'e');
 
   /* 2) 더미 */
   const deckImg = deckBack();
@@ -102,7 +124,7 @@ export function drawBoard(
       const code = s.szone[side][i];
       if (code === null) continue;
       const r = layout.zones[`s${side}-${i}`];
-      if (r) drawCard(ctx, r, code, side === 0, deckImg, s.spos[side]?.[i] ?? 0);
+      if (r) drawCard(ctx, r, code, side === self, deckImg, s.spos[side]?.[i] ?? 0);
     }
   }
 
@@ -196,14 +218,14 @@ export function drawBoard(
   }
 
   /* 4) 손패 */
-  drawHand(ctx, layout, layout.hand.p1, s.hand[1]!, false, deckImg);
-  drawHand(ctx, layout, layout.hand.p0, s.hand[0]!, true, null);
+  drawHand(ctx, layout, layout.hand.p1, s.hand[1]!, self === 1, deckImg);
+  drawHand(ctx, layout, layout.hand.p0, s.hand[0]!, self === 0, null);
 
   /* 5) HUD */
   drawHud(ctx, vw, vh, layout, s, [
     labels.names?.[0] ?? '나',
     labels.names?.[1] ?? '상대',
-  ]);
+  ], self);
   if (labels.banner) {
     drawPhaseBanner(ctx, vw, vh, labels.banner.text, labels.banner.alpha, layout.cardW);
   }

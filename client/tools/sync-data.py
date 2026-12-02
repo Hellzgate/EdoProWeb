@@ -116,7 +116,7 @@ def sync_repo(entry):
 def read_cdb(path, texts_only=False):
     con = sqlite3.connect("file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
     cur = con.cursor()
-    datas, texts = {}, {}
+    datas, texts, strings = {}, {}, {}
     try:
         if not texts_only:
             cols = {r[1] for r in cur.execute("PRAGMA table_info(datas)")}
@@ -144,10 +144,18 @@ def read_cdb(path, texts_only=False):
                 )
         for r in cur.execute("SELECT id,name,COALESCE(desc,'') FROM texts"):
             texts[int(r[0])] = (r[1] or "", r[2] or "")
+        # 효과 문구(aux.Stringid): texts.str1..str16 → desc 해석용
+        have = {r[1] for r in cur.execute("PRAGMA table_info(texts)")}
+        cols = [c for c in ("str%d" % i for i in range(1, 17)) if c in have]
+        if cols:
+            for r in cur.execute("SELECT id," + ",".join(cols) + " FROM texts"):
+                d = {str(i): v for i, v in enumerate(r[1:]) if v}
+                if d:
+                    strings[int(r[0])] = d
     except sqlite3.Error:
         pass
     con.close()
-    return datas, texts
+    return datas, texts, strings
 
 
 def walk(root, sub=""):
@@ -174,6 +182,7 @@ def main():
         os.makedirs(d)
 
     datas, ko, en = {}, {}, {}
+    fx_ko, fx_en = {}, {}
     meta, counts = [], {"script": 0, "lflist": 0, "puzzle": 0, "cdb": 0, "skipped": 0}
 
     def add_texts(dst, src):
@@ -199,10 +208,11 @@ def main():
         for p in walk(root, entry.get("data_path", "")):
             if not p.lower().endswith(".cdb"):
                 continue
-            d, t = read_cdb(p, texts_only=bool(entry.get("is_language")))
+            d, t, st = read_cdb(p, texts_only=bool(entry.get("is_language")))
             for k, v in d.items():
                 datas.setdefault(k, v)
             add_texts(ko if entry.get("is_language") else en, t)
+            (fx_ko if entry.get("is_language") else fx_en).update(st)
             counts["cdb"] += 1
 
         for p in walk(root, entry.get("script_path", "script")):
@@ -237,16 +247,22 @@ def main():
 
     for p, kind in base_files():
         if kind == "base":
-            for k, v in read_cdb(p)[0].items():
+            d, t, st = read_cdb(p)
+            for k, v in d.items():
                 datas.setdefault(k, v)
-            for k, v in read_cdb(p, texts_only=True)[1].items():
+            for k, v in t.items():
                 en.setdefault(k, v)
+            fx_en.update(st)
         elif kind == "en":
-            for k, v in read_cdb(p, texts_only=True)[1].items():
+            _, t, st = read_cdb(p, texts_only=True)
+            for k, v in t.items():
                 en.setdefault(k, v)
+            fx_en.update(st)
         else:
-            for k, v in read_cdb(p, texts_only=True)[1].items():
+            _, t, st = read_cdb(p, texts_only=True)
+            for k, v in t.items():
                 ko.setdefault(k, v)
+            fx_ko.update(st)
 
     cards = []
     for cid, d in datas.items():
@@ -275,6 +291,17 @@ def main():
     with open(os.path.join(OUT, "cards.json"), "w", encoding="utf-8") as f:
         json.dump(
             {"built": time.strftime("%Y-%m-%d %H:%M:%S"), "cards": cards},
+            f,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+
+    # 효과 문구 표 — ocgcore 의 desc((code<<4)|index) 를 사람이 읽는 문장으로
+    fx = dict(fx_en)
+    fx.update(fx_ko)
+    with open(os.path.join(OUT, "effectstrings.json"), "w", encoding="utf-8") as f:
+        json.dump(
+            {str(k): v for k, v in fx.items()},
             f,
             ensure_ascii=False,
             separators=(",", ":"),

@@ -58,6 +58,7 @@ export function drawHud(
   layout: FieldLayout,
   s: DuelState,
   names: [string, string],
+  self = 0,
 ): void {
   const small = Math.max(9, Math.round(layout.cardW * 0.2));
   const pill = (
@@ -85,8 +86,10 @@ export function drawHud(
 
   const lpSize = Math.max(14, Math.round(layout.cardW * 0.34));
   const block = (side: 0 | 1) => {
-    const y = side === 0 ? vh - 16 : 16;
-    pill(`${names[side]}  ${s.lp[side]}`, vw - 8, y, 'right', `600 ${lpSize}px ${FONT.display}`, side === 0 ? INK.me : INK.foe);
+    const mine = side === self;
+    const y = mine ? vh - 16 : 16;
+    const label = mine ? `${names[side]}  ${s.lp[side]}` : `${names[side]}  ${s.lp[side]}`;
+    pill(label, vw - 8, y, 'right', `600 ${lpSize}px ${FONT.display}`, mine ? INK.me : INK.foe);
   };
   block(1);
   block(0);

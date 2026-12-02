@@ -17,6 +17,7 @@
  */
 import { MSG } from '../engine/msg.ts';
 import { applyPacket, createState, type DuelState } from '../engine/state.ts';
+import { decodePrompt } from '../duel/prompts.ts';
 import type { CoreEventMap, ICore } from './ICore.ts';
 import {
   CTOS,
@@ -50,7 +51,7 @@ import { OnlineTransport, type SocketFactory, type TransportState } from '../pro
 /** 응답이 필요한 메시지 (SELECT_* / SORT_* / CONFIRM_* / ANNOUNCE_*) */
 const NEED_TYPES = new Set([
   10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-  30, 31, 42, 140, 141, 142, 143, 144, 145, 146, 147, 148,
+  30, 31, 42, 132, 140, 141, 142, 143,
 ]);
 
 export interface RemoteDeck {
@@ -123,8 +124,18 @@ export class RemoteCore implements ICore {
   private applied = 0;
   private listeners: { [K in keyof CoreEventMap]?: Array<(v: CoreEventMap[K]) => void> } = {};
   private roomListeners = new Set<(r: RoomState) => void>();
+  private rawListeners = new Set<(proto: number, len: number, body: Uint8Array) => void>();
+  private rpsListeners = new Set<() => void>();
+  private orderListeners = new Set<() => void>();
+  /** 구독 전에 도착한 요청을 잃지 않도록 보관(늦게 붙는 보드 UI 대비) */
+  private rpsPending = false;
+  private orderPending = false;
   private chatListeners = new Set<(line: ChatLine) => void>();
   private pending: { type: number; data: Uint8Array } | null = null;
+  /** 마지막으로 **상대**에게 간 프롬프트의 자리(UI 에 "상대 차례" 표시) */
+  private waiting: number | null = null;
+  /** 코어 플레이어 번호(0/1) — MSG_START 의 playertype 으로 확정된다. 모르면 7. */
+  private self = OBSERVER_POS;
   private ended = false;
   private disposed = false;
 
@@ -208,6 +219,44 @@ export class RemoteCore implements ICore {
     return () => this.roomListeners.delete(cb);
   }
 
+  /** 진단: 수신 패킷 원장(옵코드:길이) */
+  onRaw(cb: (proto: number, len: number, body: Uint8Array) => void): () => void {
+    this.rawListeners.add(cb);
+    return () => this.rawListeners.delete(cb);
+  }
+
+  get hasRpsRequest(): boolean {
+    return this.rpsPending;
+  }
+
+  get hasOrderRequest(): boolean {
+    return this.orderPending;
+  }
+
+  /** 상대가 선택 중이면 그 자리(0/1), 아니면 null */
+  get waitingFor(): number | null {
+    return this.waiting;
+  }
+
+  /** 코어 플레이어 번호(0/1) — MSG_START 전에는 7(미확정) */
+  get selfIndex(): number {
+    return this.self;
+  }
+
+  /** 가위바위보 요청(STOC_SELECT_HAND) */
+  onRps(cb: () => void): () => void {
+    this.rpsListeners.add(cb);
+    if (this.rpsPending) queueMicrotask(cb);
+    return () => this.rpsListeners.delete(cb);
+  }
+
+  /** 선공/후공 선택 요청(STOC_SELECT_TP) */
+  onOrder(cb: () => void): () => void {
+    this.orderListeners.add(cb);
+    if (this.orderPending) queueMicrotask(cb);
+    return () => this.orderListeners.delete(cb);
+  }
+
   onChat(cb: (line: ChatLine) => void): () => void {
     this.chatListeners.add(cb);
     return () => this.chatListeners.delete(cb);
@@ -271,19 +320,22 @@ export class RemoteCore implements ICore {
     this.send(CTOS.HS_START);
   }
 
-  /** 사이드 교환 제출(매치 G2/G3) */
+  /** 사이드 교환 제출 — 덱을 바꿨으면 그 덱으로 UPDATE_DECK + HS_READY. */
   submitSide(side: RemoteDeck): void {
     this.deck = { main: [...side.main], extra: [...side.extra], side: [...side.side] };
     this.sendDeck();
+    this.send(CTOS.HS_READY);
   }
 
-  /** 가위바위보 결과(0=가위,1=바위,2=보) */
+  /** 가위바위보 결과(1=가위, 2=바위, 3=보 — EDOPro 규약) */
   rps(choice: number): void {
+    this.rpsPending = false;
     this.send(CTOS.HAND_RESULT, handResult(choice));
   }
 
   /** 선공/후공 선택 */
   goFirst(first: boolean): void {
+    this.orderPending = false;
     this.send(CTOS.TP_RESULT, tpResult(first ? 1 : 0));
   }
 
@@ -359,6 +411,7 @@ export class RemoteCore implements ICore {
   }
 
   private onPacket(proto: number, body: Uint8Array): void {
+    for (const cb of this.rawListeners) cb(proto, body.length, body);
     try {
       switch (proto) {
         case STOC.JOIN_GAME: {
@@ -422,6 +475,16 @@ export class RemoteCore implements ICore {
           this.setRoom({ status: 'duel' });
           break;
         }
+        case STOC.SELECT_HAND: {
+          this.rpsPending = true;
+          for (const cb of this.rpsListeners) cb();
+          break;
+        }
+        case STOC.SELECT_TP: {
+          this.orderPending = true;
+          for (const cb of this.orderListeners) cb();
+          break;
+        }
         case STOC.CHANGE_SIDE: {
           this.setRoom({ status: 'siding' });
           break;
@@ -469,14 +532,34 @@ export class RemoteCore implements ICore {
       this.applied++;
       got = true;
       applyPacket(this.state, p);
-      if (NEED_TYPES.has(p.message)) this.pending = { type: p.message, data: p.data };
+      if (p.message === MSG.START) {
+        // playertype: 이 스트림 기준 코어 플레이어(0/1), 상위 니블이면 관전
+        const pt = p.data[0] ?? 0;
+        this.self = (pt & 0xf0) !== 0 ? OBSERVER_POS : pt & 1;
+        // 새 듀얼이므로 이전 대기 상태를 버린다
+        this.pending = null;
+        this.waiting = null;
+      }
+      if (NEED_TYPES.has(p.message)) {
+        // EDOPro 계열 서버는 **양쪽 클라이언트에 같은 선택 메시지**를 보낸다.
+        // 응답은 그 메시지의 주인만 해야 하므로, 내 자리 프롬프트만 띄운다.
+        const prompt = decodePrompt(p.message, p.data);
+        const mine = prompt !== null && (this.self === 0 || this.self === 1) && prompt.player === this.self;
+        if (mine) {
+          this.pending = { type: p.message, data: p.data };
+          this.waiting = null;
+        } else if (prompt) {
+          this.waiting = prompt.player;
+        }
+      }
       if (p.message === MSG.WIN) {
         this.ended = true;
+        this.pending = null;
+        this.waiting = null;
         this.emit('state', this.state);
         this.emit('end', { winner: this.state.winner, reason: this.state.winReason });
         return;
       }
-      if (p.message === MSG.WAITING) this.pending = null;
     }
     if (!got) return;
     this.emit('state', this.state);
@@ -508,6 +591,11 @@ export class RemoteCore implements ICore {
 
 /** `NAME_UNITS` 재노출(테스트/UI 공용) */
 export { NAME_UNITS };
+
+
+
+
+
 
 
 

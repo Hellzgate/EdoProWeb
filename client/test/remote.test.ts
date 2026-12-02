@@ -112,6 +112,8 @@ describe('RemoteCore', () => {
     const { core, socket } = harness();
     socket.open();
     socket.deliver(joinGameFrame());
+    // 내 자리(P1) — 이게 있어야 자기 프롬프트만 need 로 올라온다
+    socket.deliver(encodePacket(STOC.TYPE_CHANGE, new Uint8Array([0])));
 
     const needs: number[] = [];
     core.on('need', (n) => needs.push(n.type));
@@ -128,6 +130,22 @@ describe('RemoteCore', () => {
     const sent = socket.sent[before]!;
     expect(sent[2]).toBe(CTOS.RESPONSE);
     expect(Array.from(sent.subarray(3))).toEqual([1, 2, 3, 4]);
+  });
+
+  it('상대 프롬프트(player=1)는 need 로 올리지 않고 waitingFor 만 기록한다', () => {
+    const { core, socket } = harness();
+    socket.open();
+    socket.deliver(joinGameFrame());
+    socket.deliver(encodePacket(STOC.TYPE_CHANGE, new Uint8Array([0])));
+
+    const needs: number[] = [];
+    core.on('need', (n) => needs.push(n.type));
+
+    socket.deliver(startFrame());
+    socket.deliver(encodePacket(STOC.GAME_MSG, new Uint8Array([MSG.SELECT_CHAIN, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
+    expect(needs).toEqual([]);
+    expect(core.waitingFor).toBe(1);
+    expect(core.pendingRequest).toBe(null);
   });
 
   it('GAME_MSG(배치) → 두 메시지 모두 반영하고 WIN 에서 end', () => {

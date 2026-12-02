@@ -56,6 +56,8 @@ export interface StackCard {
 
 export interface DuelState {
   started: boolean;
+  /** 이 스트림의 주인(코어 플레이어 0/1). MSG_START 의 playertype 에서 읽는다. 모르면 -1. */
+  me: number;
   lp: [number, number];
   deck: [number, number];
   extra: [number, number];
@@ -85,6 +87,7 @@ const empty = (n: number) => new Array<number | null>(n).fill(null);
 export function createState(): DuelState {
   return {
     started: false,
+    me: -1,
     lp: [8000, 8000],
     deck: [0, 0],
     extra: [0, 0],
@@ -161,7 +164,26 @@ export function applyPacket(s: DuelState, p: ReplayPacket): void {
   const d = p.data;
   switch (p.message) {
     case MSG.START: {
-      // 실측(17B): u8 playernum | u32 lp0 | u32 lp1 | u16 deck0 | u16 extra0 | u16 deck1 | u16 extra1
+      // 실측(17B): u8 playertype | u32 lp0 | u32 lp1 | u16 deck0 | u16 extra0 | u16 deck1 | u16 extra1
+      // ⚠ playertype 은 **이 스트림(클라이언트) 기준**으로 서버가 바꿔 보낸다(EDOPro duelclient.cpp).
+      //    하위 니블 0 = 이 사람이 코어 플레이어 0(선공), 1 = 코어 플레이어 1, 상위 니블 = 관전.
+      const playertype = readU8(d, 0);
+      s.me = (playertype & 0xf0) !== 0 ? -1 : playertype & 1;
+      // 새 듀얼(재대결 포함)은 **필드/패/묘지/체인을 초기화**해야 한다.
+      s.hand = [[], []];
+      s.grave = [[], []];
+      s.banished = [[], []];
+      s.mzone = [empty(7), empty(7)];
+      s.szone = [empty(6), empty(6)];
+      s.mpos = [empty(7), empty(7)];
+      s.spos = [empty(6), empty(6)];
+      s.counters = {};
+      s.chain = [];
+      s.turn = 0;
+      s.phase = 0;
+      s.activePlayer = 0;
+      s.winner = null;
+      s.winReason = null;
       s.started = true;
       s.lp = [readU32(d, 1), readU32(d, 5)];
       s.deck = [readU16(d, 9), readU16(d, 13)];

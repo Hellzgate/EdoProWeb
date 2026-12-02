@@ -174,7 +174,14 @@ function boot(): void {
     if (tab === 'deck' && !deck) deck = new DeckEditor($('deck-root'));
     if (tab === 'data' && !data) data = new DataPanel($('data-root'));
     if (tab === 'duel' && !duel) duel = new DuelScreen($('duel-root'));
-    if (tab === 'online' && !online) online = new OnlinePanel($('online-root'));
+    if (tab === 'online' && !online)
+      online = new OnlinePanel($('online-root'), {
+        onDuel: (core) => {
+          if (!duel) duel = new DuelScreen($('duel-root'));
+          activate('duel');
+          void duel.attachRemote(core);
+        },
+      });
     if (tab === 'duel') duel?.show();
     if (tab === 'replay') draw();
   };

@@ -87,7 +87,6 @@ export function layoutField(w: number, h: number): FieldLayout {
     zones[`m0-${5 + k}`] = r;
     zones[`m1-${5 + k}`] = r;
   }
-
   const field: Rect = { x: fieldX, y: fieldY + 0, w: fieldW, h: fieldH };
   const hand = {
     p1: { x: fieldX, y: 0, w: fieldW, h: handH },
@@ -103,5 +102,35 @@ export function layoutField(w: number, h: number): FieldLayout {
     piles,
     hand,
     quads: [],
+  };
+}
+
+/**
+ * 상대 시점(P2)용 — 위/아래를 맞바꾼다.
+ *
+ * EDOPro 는 상대 화면에서 **내 필드가 아래**, 상대 필드가 위로 오고 좌우도 180° 돌아간다.
+ * 카드/문구 자체는 똑바로 그려야 하므로 캔버스를 회전하지 않고, **존 사각형만** 맞바꾼다.
+ * 키(`m0-1`)는 논리 그대로 두므로 클릭/강조/상태 인덱스가 그대로 맞는다.
+ */
+export function mirrorField(l: FieldLayout): FieldLayout {
+  const flipKey = (k: string): string => {
+    const dash = k.lastIndexOf('-');
+    if (dash < 0) return k;
+    const side = k.slice(0, dash);
+    const n = k.slice(dash + 1);
+    // m0-3 → m1-3, deck-0 → deck-1, gy-1 → gy-0 …
+    const m = /^(m|s|deck|extra|gy|ban)([01])$/.exec(side);
+    if (!m) return k;
+    return `${m[1]}${m[2] === '0' ? '1' : '0'}-${n}`;
+  };
+  const zones: Record<string, Rect> = {};
+  for (const [k, r] of Object.entries(l.zones)) zones[flipKey(k)] = r;
+  const piles: Record<string, Rect> = {};
+  for (const [k, r] of Object.entries(l.piles)) piles[flipKey(k)] = r;
+  return {
+    ...l,
+    zones,
+    piles,
+    hand: { p0: l.hand.p1, p1: l.hand.p0 },
   };
 }

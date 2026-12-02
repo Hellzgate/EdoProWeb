@@ -149,7 +149,8 @@ export type Prompt =
   | { kind: 'counter'; player: number; counterType: number; count: number; cards: CounterEntry[] }
   | { kind: 'confirm'; player: number; cards: CardEntry[]; deckTop: boolean }
   | { kind: 'race'; player: number; count: number; available: bigint }
-  | { kind: 'attrib'; player: number; count: number; available: number };
+  | { kind: 'attrib'; player: number; count: number; available: number }
+  | { kind: 'rps'; player: number };
 
 /** 메시지 → 프롬프트. 프롬프트가 아니면 null */
 export function decodePrompt(type: number, data: Uint8Array): Prompt | null {
@@ -248,7 +249,18 @@ export function decodePrompt(type: number, data: Uint8Array): Prompt | null {
       const forced = r.u8() === 1;
       r.u32();
       r.u32();
-      return { kind: 'chain', player, forced, speCount, chains: readEffects(r, r.u32()) };
+      // ⚠ 체인 항목은 **loc_info(10B: ctrl·loc·seq·pos)** + desc(8) + mode(1) = 23B 다.
+      //    (idle/battle 의 activate 는 pos 가 없어 19B — readEffects 를 재사용하면 두 번째부터 깨진다)
+      const n = r.u32();
+      const chains: EffectEntry[] = [];
+      for (let i = 0; i < n && r.left > 0; i++) {
+        const code = r.u32();
+        const li = r.loc();
+        const desc = r.u64();
+        const mode = r.u8();
+        chains.push({ code, ctrl: li.ctrl, loc: li.loc, seq: li.seq, pos: li.pos, desc, mode });
+      }
+      return { kind: 'chain', player, forced, speCount, chains };
     }
     case MSG.SELECT_EFFECTYN: {
       const player = r.u8();
@@ -306,6 +318,9 @@ export function decodePrompt(type: number, data: Uint8Array): Prompt | null {
       return { kind: 'race', player: r.u8(), count: r.u8(), available: r.u64() };
     case MSG.ANNOUNCE_ATTRIB:
       return { kind: 'attrib', player: r.u8(), count: r.u8(), available: r.u32() };
+    case MSG.ROCK_PAPER_SCISSORS:
+      // 본문: u8 player. 응답은 i32 (1=가위, 2=바위, 3=보) — EDOPro SendRPSResult 와 동일
+      return { kind: 'rps', player: r.u8() };
     default:
       return null;
   }
@@ -504,6 +519,8 @@ export function autoChoice(p: Prompt, ctx?: AutoContext): Uint8Array {
       return encodeRace(firstBitBig(p.available));
     case 'attrib':
       return encodeAttrib(firstBitNum(p.available));
+    case 'rps':
+      return encodeIndex(1);
   }
 }
 

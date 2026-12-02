@@ -13,7 +13,9 @@
  */
 import { RemoteCore, type RemoteStatus, type RoomState } from '../core/RemoteCore.ts';
 import { defaultHostInfo } from '../proto/hostInfo.ts';
+import { splitGameMessages } from '../proto/serverPackets.ts';
 import { parseYdkDeck, deckSummary, validateDeck, type YdkDeck } from '../data/ydk.ts';
+import { cardById, loadCards } from '../data/carddb.ts';
 import { MSG_NAME } from '../engine/msg.ts';
 import { phaseName } from '../engine/state.ts';
 
@@ -36,6 +38,8 @@ export class OnlinePanel {
   private deck: YdkDeck = EMPTY_DECK;
   private deckName = '';
   private replay: Uint8Array | null = null;
+  /** 사이드 교환 중 편집본(제출 전) */
+  private sideDeck: YdkDeck | null = null;
 
   constructor(root: HTMLElement, opts: OnlinePanelOptions = {}) {
     this.root = root;
@@ -172,6 +176,19 @@ export class OnlinePanel {
         <span class="tag" id="ol-hint">방 번호 0 이면 새 방을 만듭니다. 접속 후 [덱 읽기] → [준비].</span>
       </div>
 
+      <div class="panel hidden" id="ol-side-panel" style="margin-bottom:12px">
+        <div class="row" style="justify-content:space-between">
+          <b>사이드 교환</b>
+          <span class="tag" id="ol-side-hint">메인 40~60 · 엑스트라 0~15 · 사이드 0~15</span>
+        </div>
+        <div id="ol-side-cols" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px"></div>
+        <div class="row" style="margin-top:10px">
+          <button id="ol-side-submit" class="primary">제출 + 준비</button>
+          <button id="ol-side-reset">원본대로</button>
+          <span class="tag" id="ol-side-count">—</span>
+        </div>
+      </div>
+
       <pre id="ol-log" style="min-height:120px;max-height:260px;overflow:auto;background:#14161a;border:1px solid #2a2d33;border-radius:8px;padding:10px;font-size:12px;line-height:1.5;color:#cfd6df;white-space:pre-wrap"></pre>
     `;
   }
@@ -187,6 +204,11 @@ export class OnlinePanel {
     ($('ol-ydk') as HTMLInputElement).addEventListener('change', () => void this.readDeck());
     $('ol-rooms').addEventListener('click', () => void this.refreshRooms());
     $('ol-save-replay').addEventListener('click', () => this.saveReplay());
+    $('ol-side-submit').addEventListener('click', () => this.commitSide());
+    $('ol-side-reset').addEventListener('click', () => {
+      this.sideDeck = cloneDeck(this.deck);
+      this.renderSide();
+    });
     for (const id of ['ol-rname', 'ol-pass', 'ol-opts']) {
       this.root.querySelector('#' + id)?.addEventListener('input', () => this.composeRoomString());
     }
@@ -281,23 +303,33 @@ export class OnlinePanel {
     this.duelHandedOff = false;
     core.onRoom((r) => {
       this.renderRoom(r);
-      if (r.status === 'duel' && !this.duelHandedOff && r.selfPos === 0 && this.opts.onDuel) {
+      if (r.status === 'duel' && !this.duelHandedOff && (r.selfPos === 0 || r.selfPos === 1) && this.opts.onDuel) {
         this.duelHandedOff = true;
-        this.log('듀얼 시작 — 보드로 이동합니다 (P1 시점)');
+        this.log(`듀얼 시작 — 보드로 이동합니다 (P${r.selfPos + 1} 시점)`);
         this.opts.onDuel(core);
-      }
-      if (r.status === 'duel' && r.selfPos === 1) {
-        this.hint('P2 로 입장했습니다 — 보드는 P1 시점만 지원합니다(다음 단계). 이 패널에서 진행하세요.');
       }
     });
     core.onChat((c) => this.log(`[${c.name || '시스템'}] ${c.text}`));
+    core.onRaw((proto, len, body) => {
+      const w = window as unknown as { __pkts?: string[] };
+      w.__pkts = w.__pkts ?? [];
+      if (proto === 1 && body) {
+        const ids = splitGameMessages(body).map((m) => m.message);
+        w.__pkts.push('G:' + ids.join(','));
+      } else {
+        w.__pkts.push(proto + ':' + len);
+      }
+    });
     core.on('state', (st) => {
       this.set('ol-lp', `${st.lp[0]} / ${st.lp[1]}`);
       this.set('ol-turn', `T${st.turn} · ${phaseName(st.phase)}`);
     });
     core.on('need', (n) => {
+      const w = window as unknown as { __need?: string[] };
+      w.__need = w.__need ?? [];
+      w.__need.push(`${n.type}/${n.payload[0]}`);
       const name = MSG_NAME[n.type] ?? String(n.type);
-      this.set('ol-prompt', `${name} (#${n.type}) — 보드 연결 전이라 응답하지 않습니다`);
+      this.set('ol-prompt', `${name} — 보드에서 응답하세요`);
       this.log(`프롬프트: ${name}`);
     });
     core.on('end', (e) => {
@@ -475,6 +507,104 @@ export class OnlinePanel {
     this.log(`사이드 제출 (${deckSummary(this.deck)})`);
   }
 
+  /* ---------------- 사이드 교환 UI ---------------- */
+  private openSide(): void {
+    const panel = this.root.querySelector('#ol-side-panel') as HTMLElement | null;
+    if (!panel) return;
+    if (!this.sideDeck) this.sideDeck = cloneDeck(this.deck);
+    panel.classList.remove('hidden');
+    this.renderSide();
+    void loadCards().then(() => this.renderSide());
+  }
+
+  private closeSide(): void {
+    this.sideDeck = null;
+    (this.root.querySelector('#ol-side-panel') as HTMLElement | null)?.classList.add('hidden');
+  }
+
+  private renderSide(): void {
+    const cols = this.root.querySelector('#ol-side-cols') as HTMLElement | null;
+    const d = this.sideDeck;
+    if (!cols || !d) return;
+    cols.innerHTML = '';
+    const zones: Array<[string, keyof YdkDeck, number, number]> = [
+      ['메인 덱', 'main', 40, 60],
+      ['엑스트라 덱', 'extra', 0, 15],
+      ['사이드 덱', 'side', 0, 15],
+    ];
+    for (const [label, key, min, max] of zones) {
+      const box = document.createElement('div');
+      const head = document.createElement('div');
+      head.className = 'tag';
+      head.style.marginBottom = '6px';
+      head.textContent = `${label} ${d[key].length} / ${min}~${max}`;
+      box.appendChild(head);
+      const groups = groupCounts(d[key]);
+      if (!groups.length) {
+        const em = document.createElement('div');
+        em.className = 'tag';
+        em.textContent = '—';
+        box.appendChild(em);
+      }
+      for (const [code, n] of groups) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.style.marginBottom = '4px';
+        row.style.gap = '4px';
+        const nm = document.createElement('span');
+        nm.style.flex = '1';
+        nm.style.fontSize = '12.5px';
+        nm.textContent = `${cardName(code)} ×${n}`;
+        nm.title = String(code);
+        row.appendChild(nm);
+        const mk = (text: string, to: keyof YdkDeck): void => {
+          const b = document.createElement('button');
+          b.textContent = text;
+          b.style.minHeight = '22px';
+          b.style.padding = '0 6px';
+          b.addEventListener('click', () => this.moveSide(key, code, to));
+          row.appendChild(b);
+        };
+        if (key !== 'main') mk('메인', 'main');
+        if (key !== 'extra') mk('엑덱', 'extra');
+        if (key !== 'side') mk('사이드', 'side');
+        box.appendChild(row);
+      }
+      cols.appendChild(box);
+    }
+    const warn = sideWarning(d);
+    const hint = this.root.querySelector('#ol-side-hint') as HTMLElement | null;
+    if (hint) hint.textContent = warn ?? '메인 40~60 · 엑스트라 0~15 · 사이드 0~15';
+    const count = this.root.querySelector('#ol-side-count') as HTMLElement | null;
+    if (count) count.textContent = `메인 ${d.main.length} · 엑덱 ${d.extra.length} · 사이드 ${d.side.length}`;
+    const submit = this.root.querySelector('#ol-side-submit') as HTMLButtonElement | null;
+    if (submit) submit.disabled = warn !== null;
+  }
+
+  private moveSide(from: keyof YdkDeck, code: number, to: keyof YdkDeck): void {
+    const d = this.sideDeck;
+    if (!d) return;
+    const i = d[from].indexOf(code);
+    if (i < 0) return;
+    d[from].splice(i, 1);
+    d[to].push(code);
+    this.renderSide();
+  }
+
+  private commitSide(): void {
+    const d = this.sideDeck;
+    if (!this.core || !d) return;
+    const warn = sideWarning(d);
+    if (warn) {
+      this.hint(`사이드 덱 확인: ${warn}`);
+      return;
+    }
+    this.deck = cloneDeck(d);
+    this.core.submitSide(this.deck);
+    this.log(`사이드 제출 + 준비 (${deckSummary(this.deck)})`);
+    this.closeSide();
+  }
+
   /** 재접속: 동결된 G1 덱으로 다시 들어간다. */
   private reconnect(): void {
     if (!this.core) {
@@ -531,6 +661,8 @@ export class OnlinePanel {
   // ── 표시 ────────────────────────────────────────────────
   private renderRoom(r: RoomState): void {
     this.set('ol-status', statusLabel(r.status));
+    if (r.status === 'siding') this.openSide();
+    else if (this.sideDeck) this.closeSide();
     if (r.host) {
       const h = r.host;
       this.set(
@@ -539,7 +671,7 @@ export class OnlinePanel {
       );
     }
     const slots = r.slots
-      .map((s, i) => (s ? `P${i + 1} ${s.name}${s.ready ? ' ✔' : ''}` : `P${i + 1} —`))
+      .map((s, i) => (s ? `P${i + 1} ${s.name}${i === r.selfPos ? ' (나)' : ''}${s.ready ? ' ✔' : ''}` : `P${i + 1} —`))
       .join('  |  ');
     this.set('ol-slots', slots || '—');
     this.set('ol-watch', String(r.watchers));
@@ -593,6 +725,28 @@ function modeLabel(mode: number): string {
   return ['싱글', '매치', '태그', '릴레이', '임의'][mode] ?? `모드 ${mode}`;
 }
 
+function cloneDeck(d: YdkDeck): YdkDeck {
+  return { main: [...d.main], extra: [...d.extra], side: [...d.side] };
+}
+
+function cardName(code: number): string {
+  return cardById(code)?.name ?? String(code);
+}
+
+function groupCounts(codes: number[]): Array<[number, number]> {
+  const m = new Map<number, number>();
+  for (const c of codes) m.set(c, (m.get(c) ?? 0) + 1);
+  return [...m.entries()].sort((a, b) => cardName(a[0]).localeCompare(cardName(b[0]), 'ko'));
+}
+
+/** 사이드 교환 제출 전 검사(서버도 같은 조건으로 거절한다). */
+function sideWarning(d: YdkDeck): string | null {
+  if (d.main.length < 40 || d.main.length > 60) return `메인 덱 ${d.main.length}장 — 40~60장이어야 합니다.`;
+  if (d.extra.length > 15) return `엑스트라 덱 ${d.extra.length}장 — 0~15장이어야 합니다.`;
+  if (d.side.length > 15) return `사이드 덱 ${d.side.length}장 — 0~15장이어야 합니다.`;
+  return null;
+}
+
 
 
 
@@ -609,6 +763,8 @@ function lanBaseUrl(): string {
   if (configured) return configured.replace(/\/$/, '');
   return `http://${location.hostname}:7560`;
 }
+
+
 
 
 

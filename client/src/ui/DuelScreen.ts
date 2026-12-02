@@ -11,7 +11,7 @@ import { LocalCore, SYSTEM_SCRIPTS, type LocalDeck } from '../core/LocalCore.ts'
 import type { RemoteCore } from '../core/RemoteCore.ts';
 import { parseYdkDeck } from '../data/ydk.ts';
 import { BoardRenderer } from '../render/BoardRenderer.ts';
-import { layoutField } from '../render/field.ts';
+import { layoutField, mirrorField } from '../render/field.ts';
 import { drawBoard } from '../render/board.ts';
 import { PHASE_KO } from '../render/hud.ts';
 import { handRects } from '../render/cards.ts';
@@ -19,6 +19,7 @@ import { onAssetLoad, setFieldMat } from '../render/assets.ts';
 import { playSfx, preloadSfx, setSfxEnabled, sfxEnabled } from './sfx.ts';
 import { cardById, loadCards, toCardInfo, type Card } from '../data/carddb.ts';
 import { ScriptCache } from '../data/scripts.ts';
+import { effectText, loadEffectStrings } from '../data/effectstrings.ts';
 import {
   autoChoice,
   decodePrompt,
@@ -98,6 +99,8 @@ export class DuelScreen {
   private remote: RemoteCore | null = null;
   /** 내 자리(0/1) — 로컬은 항상 0 */
   private myPlayer = 0;
+  /** 상대 표시 이름(온라인) */
+  private oppName = '';
   private state: DuelState | null = null;
   private readonly scripts = new ScriptCache();
   private readonly cards = new Map<number, Card>();
@@ -105,6 +108,8 @@ export class DuelScreen {
   private fx?: CanvasRenderingContext2D;
   private log: string[] = [];
   private prompt: Prompt | null = null;
+  /** 가위바위보/선공 선택 UI 표시 중 — render 가 덮어쓰지 않게 */
+  private choosing = false;
   private sel = new Set<number>();
   private sortOrder: number[] = [];
   private layout: ReturnType<typeof layoutField> | null = null;
@@ -189,7 +194,9 @@ export class DuelScreen {
     };
     const zoneKey = zoneAt();
     const handIdx = (): number | null => {
-      const rects = handRects(this.layout!, this.layout!.hand.p0, this.state!.hand[0].length);
+      const area = this.myPlayer === 1 ? this.layout!.hand.p1 : this.layout!.hand.p0;
+      const cards = this.state!.hand[this.myPlayer];
+      const rects = handRects(this.layout!, area, cards.length);
       for (let i = rects.length - 1; i >= 0; i--) {
         const r = rects[i]!;
         if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return i;
@@ -302,7 +309,15 @@ export class DuelScreen {
         window.setTimeout(() => this.respond(autoChoice(p, this.autoCtx())), 50);
       }
     });
-    this.$('d-stop').addEventListener('click', () => this.stop());
+    this.$('d-stop').addEventListener('click', () => {
+      const r = this.remote;
+      if (r) {
+        r.leave();
+        this.detachRemote();
+        return;
+      }
+      this.stop();
+    });
     const sfxBtn = this.$('d-sfx');
     const sfxSaved = localStorage.getItem('edopro.sfx');
     if (sfxSaved === 'off') setSfxEnabled(false);
@@ -315,6 +330,12 @@ export class DuelScreen {
     });
     this.$('d-save').addEventListener('click', () => this.saveReplay());
     this.$('d-surrender').addEventListener('click', () => {
+      if (this.remote) {
+        this.remote.surrender();
+        this.pushLog('항복 — 상대 승');
+        this.hint('항복했습니다');
+        return;
+      }
       if (!this.core) return;
       this.core.surrender();
       this.pushLog('항복 — 상대 승');
@@ -362,6 +383,7 @@ export class DuelScreen {
     for (const c of await loadCards()) this.cards.set(c.id, c);
     this.hint('스크립트 인덱스 로드 중…');
     const n = await this.scripts.loadIndex();
+    void loadEffectStrings();
     this.hint(`카드 ${this.cards.size.toLocaleString()} · 스크립트 ${n.toLocaleString()}`);
   }
 
@@ -442,7 +464,10 @@ export class DuelScreen {
       const prev = this.lastEvt;
       this.lastEvt = st.lastEvent;
       this.state = st;
-      if (this.lastEvt !== prev) this.soundFor(this.lastEvt);
+      if (this.lastEvt !== prev) {
+        this.soundFor(this.lastEvt);
+        this.eventLog(this.lastEvt);
+      }
       this.render();
     });
     core.on('need', (n) => this.onNeed(n.type, n.payload));
@@ -455,20 +480,20 @@ export class DuelScreen {
 
   /**
    * 온라인 코어를 이 화면에 붙인다 — 로컬과 **같은 보드/프롬프트 UI**를 재사용한다.
-   * 전제: 이미 시작된 RemoteCore. 카드 이름/공격력 표시용 카드 DB만 보장한다.
    *
-   * 한계(문서화): 보드는 **내가 P1(자리 0)일 때** 기준이다. P2 로 입장하면
-   * 좌우가 뒤집혀 보이므로, 호출측에서 자리를 확인하고 P2 면 붙이지 않는다.
+   * 순서가 중요하다: **배선을 먼저**, 카드 DB 로드는 그 다음.
+   * (cards.json 이 커서 로드에 수 초 걸리는데, 그 사이 도착한 프롬프트를 놓치면 턴이 멈춘다)
    */
   async attachRemote(core: RemoteCore): Promise<void> {
     this.stop();
-    await this.ensureData();
     this.remote = core;
-    this.myPlayer = core.roomState.selfPos === 7 ? 0 : core.roomState.selfPos;
+    this.myPlayer = core.selfIndex === 1 ? 1 : 0;
+    this.oppName = core.roomState.slots.find((s, i) => s && i !== this.myPlayer)?.name ?? '';
     this.started = true;
     this.state = core.snapshot;
     this.prompt = null;
     this.log = [];
+    this.setOnlineChrome(true);
     (this.$('d-start') as HTMLButtonElement).disabled = true;
     (this.$('d-auto') as HTMLInputElement).disabled = true;
     (this.$('d-save') as HTMLButtonElement).disabled = false;
@@ -478,7 +503,12 @@ export class DuelScreen {
       const prev = this.lastEvt;
       this.lastEvt = st.lastEvent;
       this.state = st;
-      if (this.lastEvt !== prev) this.soundFor(this.lastEvt);
+      // MSG_START 의 playertype 으로 **코어 자리**가 확정된다(선공이 0). 방 자리와 다를 수 있다.
+      if (st.me === 0 || st.me === 1) this.myPlayer = st.me;
+      if (this.lastEvt !== prev) {
+        this.soundFor(this.lastEvt);
+        this.eventLog(this.lastEvt);
+      }
       this.render();
     });
     core.on('need', (n) => this.onNeed(n.type, n.payload));
@@ -487,18 +517,78 @@ export class DuelScreen {
       this.render();
     });
     core.on('error', (e) => this.pushLog(`오류: ${e.message}`));
+    core.onRoom(() => {
+      if (this.remote === core) this.renderStatus();
+    });
+    // ⚠ 값은 EDOPro 규약(1=가위, 2=바위, 3=보). 0 을 보내면 서버가 무시해 RPS 가 멈춘다.
+    const askRps = (): void =>
+      this.showChoice('가위바위보', [
+        ['가위', () => core.rps(1)],
+        ['바위', () => core.rps(2)],
+        ['보', () => core.rps(3)],
+      ]);
+    const askOrder = (): void =>
+      this.showChoice('선공 / 후공', [
+        ['선공', () => core.goFirst(true)],
+        ['후공', () => core.goFirst(false)],
+      ]);
+    core.onRps(askRps);
+    core.onOrder(askOrder);
     this.resize();
     this.renderPrompt();
+    // 붙기 전에 도착한 요청은 renderPrompt 가 덮어쓸 수 있으므로 **마지막에** 다시 띄운다
+    if (core.hasRpsRequest) askRps();
+    else if (core.hasOrderRequest) askOrder();
+    // 늦게 붙어도 **이미 대기 중인 게임 프롬프트**를 잃지 않는다
+    const pending = core.pendingRequest;
+    if (pending) this.onNeed(pending.type, pending.payload);
     const lp = core.roomState.host ? `LP ${core.roomState.host.startLp}` : '';
     this.pushLog(`온라인 듀얼 · 내 자리 P${this.myPlayer + 1} ${lp}`);
     this.hint('온라인 진행 중');
     this.render();
+    // 카드 이름/이미지는 뒤늦게 와도 된다 — 프롬프트는 이미 뜬 상태로 갱신만 한다
+    void this.ensureData().then(() => {
+      if (this.remote !== core) return;
+      this.render();
+      this.renderPrompt();
+    });
+  }
+
+  /** 단순 선택(가위바위보·선공/후공) — 프롬프트 모델을 쓰지 않고 버튼만 띄운다. */
+  private showChoice(title: string, options: Array<[string, () => void]>): void {
+    const box = this.$('d-prompt');
+    this.choosing = true;
+    box.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'prompt-head';
+    head.textContent = title;
+    box.appendChild(head);
+    for (const [label, fn] of options) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        this.choosing = false;
+        box.innerHTML = '';
+        fn();
+      });
+      box.appendChild(b);
+    }
+    this.pushLog(title);
   }
 
   /** 온라인 코어 분리(패널에서 나갈 때) */
   detachRemote(): void {
     this.remote = null;
+    this.setOnlineChrome(false);
     this.stop();
+  }
+
+  /** 온라인에서는 로컬 전용 조작(덱 선택·자동·체인 모드)을 숨긴다 */
+  private setOnlineChrome(on: boolean): void {
+    for (const id of ['d-start', 'd-ydk', 'd-auto', 'd-chain']) {
+      const el = this.root.querySelector(`#${id}`) as HTMLElement | null;
+      if (el) el.style.display = on ? 'none' : '';
+    }
   }
 
   /** 자동 정책용 컨텍스트(공격력 조회 + 상대 최고 공격력) */
@@ -510,9 +600,58 @@ export class DuelScreen {
     return { atk, enemyAtk };
   }
 
-  /** 상태 이벤트 → 원본 SE */
-  private soundFor(ev: string): void {
+  /** 상태 이벤트 → 사람이 읽는 로그 한 줄 */
+  private eventLog(ev: string): void {
     if (!ev) return;
+    const nm = (code: number): string => cardById(code)?.name ?? String(code);
+    const m = /^(TURN|PHASE|DRAW|SUMMON|SPSUMMON|SET|CHAIN|POS|DMG|RECOVER|LP|WIN|START|MOVE)\b\s*(.*)$/.exec(ev);
+    if (!m) return;
+    const [, kind, rest] = m;
+    const code = Number(rest);
+    const name = Number.isFinite(code) && code > 0 ? nm(code) : '';
+    switch (kind) {
+      case 'START':
+        this.pushLog('— 듀얼 시작 —');
+        break;
+      case 'TURN':
+        this.pushLog(`턴 ${rest}`);
+        break;
+      case 'PHASE':
+        this.pushLog(`— ${PHASE_KO[rest] ?? rest} —`);
+        break;
+      case 'DRAW':
+        this.pushLog(`드로우 ${rest.replace('P', 'P').replace(' x', ' ×')}`);
+        break;
+      case 'SUMMON':
+        this.pushLog(`소환 · ${name}`);
+        break;
+      case 'SPSUMMON':
+        this.pushLog(`특수소환 · ${name}`);
+        break;
+      case 'SET':
+        this.pushLog(`세트 · ${name}`);
+        break;
+      case 'CHAIN':
+        this.pushLog(`발동 · ${name}`);
+        break;
+      case 'POS':
+        this.pushLog(`표시 변경 · ${name}`);
+        break;
+      case 'DMG':
+      case 'RECOVER':
+      case 'LP':
+        this.pushLog(rest ? `${kind} ${rest}` : kind);
+        break;
+      case 'WIN':
+        this.pushLog(`승부 · ${rest}`);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** 상태 이벤트 → 원본 SE */
+  private soundFor(ev: string): void {    if (!ev) return;
     if (ev.startsWith('TURN')) return playSfx('nextturn');
     if (ev.startsWith('PHASE')) {
       const key = ev.slice(6).trim();
@@ -532,8 +671,10 @@ export class DuelScreen {
     this.core?.dispose();
     this.core = null;
     this.remote = null;
+    this.setOnlineChrome(false);
     this.started = false;
     this.prompt = null;
+    this.choosing = false;
     this.sel.clear();
     this.state = null;
     (this.$('d-save') as HTMLButtonElement).disabled = true;
@@ -592,7 +733,14 @@ export class DuelScreen {
   private onNeed(type: number, payload: Uint8Array): void {
     const p = decodePrompt(type, payload);
     if (!p) return;
+    // 온라인: **내 자리 프롬프트만** 처리한다. 서버가 양쪽 스트림을 보내므로
+    // 상대 프롬프트에 응답하면 프로토콜이 깨진다.
+    if (this.remote && 'player' in p && p.player !== this.myPlayer) {
+      this.pushLog(`${p.kind} (P${p.player + 1}) — 상대 처리`);
+      return;
+    }
     this.prompt = p;
+    this.choosing = false;
     this.highlight = promptZones(p);
     this.sel.clear();
     this.sortOrder = [];
@@ -649,10 +797,17 @@ export class DuelScreen {
   /* ---------------- 프롬프트 UI ---------------- */
   private renderPrompt(): void {
     const box = this.$('d-prompt');
-    box.innerHTML = '';
     const p = this.prompt;
+    if (!p && this.choosing) return;
+    box.innerHTML = '';
     if (!p) {
-      box.innerHTML = `<span class="tag">${this.started ? '대기 중…' : '아직 시작하지 않았습니다'}</span>`;
+      const wait = this.remote?.waitingFor;
+      const msg = !this.started
+        ? '아직 시작하지 않았습니다'
+        : wait !== null && wait !== undefined
+          ? `P${wait + 1} 선택 중…`
+          : '대기 중…';
+      box.innerHTML = `<span class="tag">${msg}</span>`;
       return;
     }
     if (this.busy && (p.player === 1 || this.auto)) {
@@ -676,29 +831,35 @@ export class DuelScreen {
       box.appendChild(d);
     };
     const name = (code: number) => cardById(code)?.name ?? String(code);
+    /** 효과 desc → 사람이 읽는 문구(없으면 null) */
+    const eff = (desc: bigint | number): string | null => effectText(desc);
+    const withEff = (code: number, desc?: bigint | number): string => {
+      const t = desc !== undefined ? eff(desc) : null;
+      return t ? `${name(code)} · ${t}` : name(code);
+    };
 
     switch (p.kind) {
       case 'idle': {
-        title(`P${p.player + 1} · 메인 페이즈`);
+        title(`메인 페이즈 · ${p.player === this.myPlayer ? '내 차례' : '상대 차례'}`);
         p.summon.forEach((c, i) => add(`소환 ${name(c.code)}`, () => this.respond(encodeIdle(0, i))));
         p.spsummon.forEach((c, i) => add(`특수소환 ${name(c.code)}`, () => this.respond(encodeIdle(1, i))));
         p.mset.forEach((c, i) => add(`세트 ${name(c.code)}`, () => this.respond(encodeIdle(3, i))));
         p.sset.forEach((c, i) => add(`마함세트 ${name(c.code)}`, () => this.respond(encodeIdle(4, i))));
         p.poschange.forEach((c, i) => add(`표시변경 ${name(c.code)}`, () => this.respond(encodeIdle(2, i))));
-        p.activate.forEach((c, i) => add(`▶ 발동 ${name(c.code)}`, () => this.respond(encodeIdle(5, i)), 'primary'));
+        p.activate.forEach((c, i) => add(`▶ ${withEff(c.code, c.desc)}`, () => this.respond(encodeIdle(5, i)), 'primary'));
         if (p.toBp) add('배틀 페이즈 →', () => this.respond(encodeIdle(6, 0)));
         if (p.canShuffle) add('패 셔플', () => this.respond(encodeIdle(8, 0)));
-        add('턴 종료', () => this.respond(encodeIdle(7, 0)), p.toEp ? '' : 'hidden');
+        if (p.toEp) add('턴 종료', () => this.respond(encodeIdle(7, 0)), 'primary');
         break;
       }
       case 'battle': {
-        title(`P${p.player + 1} · 배틀 페이즈`);
-        p.activate.forEach((c, i) => add(`▶ 발동 ${name(c.code)}`, () => this.respond(encodeBattle(0, i)), 'primary'));
+        title(`배틀 페이즈 · ${p.player === this.myPlayer ? '내 차례' : '상대 차례'}`);
+        p.activate.forEach((c, i) => add(`▶ ${withEff(c.code, c.desc)}`, () => this.respond(encodeBattle(0, i)), 'primary'));
         p.attack.forEach((c, i) =>
           add(`공격 ${name(c.code)}${p.direct[i] ? ' (직접)' : ''}`, () => this.respond(encodeBattle(1, i))),
         );
         if (p.toM2) add('메인2 →', () => this.respond(encodeBattle(2, 0)));
-        add('턴 종료', () => this.respond(encodeBattle(3, 0)));
+        if (p.toEp) add('턴 종료', () => this.respond(encodeBattle(3, 0)), 'primary');
         break;
       }
       case 'card':
@@ -737,27 +898,33 @@ export class DuelScreen {
         break;
       }
       case 'chain': {
-        title(`P${p.player + 1} · 체인 ${p.forced ? '(강제)' : ''}`);
-        p.chains.forEach((c, i) => add(`${name(c.code)}`, () => this.respond(encodeIndex(i)), 'primary'));
-        if (!p.forced) add('체인 없음', () => this.respond(encodeIndex(-1)));
+        title(`체인 ${p.forced ? '(강제)' : ''} — 발동할 효과를 고르세요`);
+        p.chains.forEach((c, i) => add(`${withEff(c.code, c.desc)}`, () => this.respond(encodeIndex(i)), 'primary'));
+        if (!p.forced) add('체인 없음 (패스)', () => this.respond(encodeIndex(-1)));
         break;
       }
-      case 'effectyn':
-        title(`${name(p.code)} 효과${p.desc ? ` (${p.desc})` : ''}`);
+      case 'effectyn': {
+        const t = eff(p.desc);
+        title(`${name(p.code)}${t ? ` — ${t}` : ' 효과'}${p.desc && !t ? ` (desc ${p.desc})` : ''}`);
         add('발동', () => this.respond(encodeYesNo(true)), 'primary');
         add('하지 않음', () => this.respond(encodeYesNo(false)));
         break;
-      case 'yesno':
-        title('예 / 아니오');
+      }
+      case 'yesno': {
+        const t = eff(p.desc);
+        title(t ? `예 / 아니오 — ${t}` : '예 / 아니오');
         add('예', () => this.respond(encodeYesNo(true)), 'primary');
         add('아니오', () => this.respond(encodeYesNo(false)));
         break;
+      }
       case 'option':
       case 'number':
       case 'cardcode':
         title(p.kind === 'cardcode' ? '카드 선언' : p.kind === 'number' ? '숫자 선언' : '옵션 선택');
         p.options.forEach((opt, i) => {
-          const label = p.kind === 'cardcode' ? name(Number(opt)) : p.kind === 'number' ? String(opt) : `옵션 ${i + 1}`;
+          const txt = p.kind === 'option' ? eff(opt) : null;
+          const label =
+            p.kind === 'cardcode' ? name(Number(opt)) : p.kind === 'number' ? String(opt) : (txt ?? `옵션 ${i + 1}`);
           add(label, () => this.respond(encodeIndex(i)), 'primary');
         });
         break;
@@ -841,9 +1008,14 @@ export class DuelScreen {
         title(`${p.deckTop ? '덱 위' : '카드'} 확인 · ${p.cards.map((c) => name(c.code)).join(', ') || '—'}`);
         add('확인', () => this.respond(encodeAck()), 'primary');
         break;
+      case 'rps':
+        title('가위바위보');
+        add('가위', () => this.respond(encodeIndex(1)), 'primary');
+        add('바위', () => this.respond(encodeIndex(2)));
+        add('보', () => this.respond(encodeIndex(3)));
+        break;
       case 'race':
-      case 'attrib': {
-        title(`${p.kind === 'race' ? '종족' : '속성'} 선언 (${p.count}개)`);
+      case 'attrib': {        title(`${p.kind === 'race' ? '종족' : '속성'} 선언 (${p.count}개)`);
         const bits = p.kind === 'race' ? 64 : 32;
         for (let i = 0; i < bits; i++) {
           const on = p.kind === 'race' ? ((p.available >> BigInt(i)) & 1n) === 1n : ((p.available >>> i) & 1) === 1;
@@ -884,7 +1056,9 @@ export class DuelScreen {
     const stage = this.root.querySelector('#d-stage') as HTMLElement;
     if (!stage) return;
     const w = Math.max(360, stage.clientWidth);
-    const h = Math.round(Math.min(900, Math.max(440, w * 0.8)));
+    // 화면 안에 들어오게 — 세로가 넘치면 아래 패가 잘린다
+    const avail = window.innerHeight - stage.getBoundingClientRect().top - 18;
+    const h = Math.round(Math.max(360, Math.min(900, w * 0.8, Math.max(380, avail))));
     stage.style.height = h + 'px';
     this.gl.resize(w, h);
     const c = this.root.querySelector('#d-fx') as HTMLCanvasElement;
@@ -902,7 +1076,8 @@ export class DuelScreen {
     if (!stage) return;
     const w = Math.max(360, stage.clientWidth);
     const h = Number(stage.style.height.replace('px', '')) || 420;
-    const layout = layoutField(w, h);
+    const base = layoutField(w, h);
+    const layout = this.myPlayer === 1 ? mirrorField(base) : base;
     this.layout = layout;
     this.gl?.draw([]);
 
@@ -912,14 +1087,19 @@ export class DuelScreen {
     fx.scale(dpr, dpr);
     const banner = this.banner;
     const alpha = banner ? Math.max(0, 1 - (performance.now() - banner.at) / 1400) : 0;
+    const mine = '나';
+    const foe = this.oppName || '상대';
+    const names: [string, string] = this.myPlayer === 0 ? [mine, foe] : [foe, mine];
     drawBoard(fx, w, h, layout, this.state, {
-      names: ['나', '상대'],
+      names,
       highlight: this.highlight,
       stats: this.core?.stats,
       banner: banner && alpha > 0 ? { text: banner.text, alpha } : undefined,
+      self: this.myPlayer,
     });
     fx.restore();
 
+    if (!this.prompt) this.renderPrompt();
     this.renderStatus();
   }
 
@@ -945,16 +1125,24 @@ export class DuelScreen {
       return;
     }
     const row = (k: string, v: string) => `<div class="kv"><b>${k}</b><span>${v}</span></div>`;
+    const label = (side: number) => (side === this.myPlayer ? '나' : this.oppName || '상대');
+    const p1 = `P1 · ${label(0)}`;
+    const p2 = `P2 · ${label(1)}`;
+    const wait = this.remote?.waitingFor;
     box.innerHTML =
-      row('P1 (나)', `LP ${s.lp[0]} · 덱 ${s.deck[0]} · 패 ${s.hand[0].length} · 묘지 ${s.grave[0].length} · 제외 ${s.banished[0].length}`) +
-      row('P2 (상대)', `LP ${s.lp[1]} · 덱 ${s.deck[1]} · 패 ${s.hand[1].length} · 묘지 ${s.grave[1].length} · 제외 ${s.banished[1].length}`) +
-      row('턴 / 페이즈', `${s.turn} · ${phaseName(s.phase)}`) +
+      row(p1, `LP ${s.lp[0]} · 덱 ${s.deck[0]} · 패 ${s.hand[0].length} · 묘지 ${s.grave[0].length} · 제외 ${s.banished[0].length}`) +
+      row(p2, `LP ${s.lp[1]} · 덱 ${s.deck[1]} · 패 ${s.hand[1].length} · 묘지 ${s.grave[1].length} · 제외 ${s.banished[1].length}`) +
+      row('턴 / 페이즈', `${s.turn} · ${phaseName(s.phase)}${s.turn ? ` · ${s.activePlayer === this.myPlayer ? '내 차례' : '상대 차례'}` : ''}`) +
       row('마지막', s.lastEvent || '—') +
+      (wait !== undefined && wait !== null ? row('대기', `P${wait + 1} 선택 중…`) : '') +
       (this.remote
-        ? row('진단', `온라인 · 내 자리 P${this.myPlayer + 1} · 수신 ${this.remote.length} 패킷`)
+        ? row('진단', `온라인 · 코어 P${this.myPlayer + 1} · 수신 ${this.remote.length} 패킷`)
         : this.core
           ? row('진단', `패킷 ${this.core.length} · RETRY ${this.core.retries} · 스크립트 ${this.scripts.size}`)
-          : '');
+          : '') +
+      (this.remote?.roomState.timeLeft !== undefined
+        ? row('남은 시간', `P${(this.remote.roomState.timePlayer ?? 0) + 1} · ${this.remote.roomState.timeLeft}초`)
+        : '');
   }
 
   private pushLog(msg: string): void {
@@ -1013,5 +1201,10 @@ export function defaultDeck(cards: Map<number, Card>): LocalDeck {
   }
   return { main: main.slice(0, 40), extra: [] };
 }
+
+
+
+
+
 
 
