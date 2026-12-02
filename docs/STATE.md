@@ -1,12 +1,12 @@
 # EDOPro Web — 현재 상태 / 다음 작업 (인수인계)
 
-> 새 세션은 **이 파일만 읽고** 이어서 시작한다. (2026-12-03 기준 · 배포 `edopro-client:0.15.12`)
+> 새 세션은 **이 파일만 읽고** 이어서 시작한다. (2026-12-03 기준 · 배포 `edopro-client:0.16.0`)
 
 ## 0. 2026-12-03 — 온라인 실제 대전 + 나머지 탭 정리 (현재)
 
 | 항목 | 내용 |
 |---|---|
-| 배포 | `edopro-client:0.15.12` · http://192.168.0.53:7560/ · https://sw20103.synology.me:8451/ |
+| 배포 | `edopro-client:0.16.0` · http://192.168.0.53:7560/ · https://sw20103.synology.me:8451/ |
 | 온라인 | **두 사람이 실제로 한 판**: 방(7914) → 덱 → 준비 → RPS → 선공/후공 → 보드/P2 미러 → 프롬프트 응답 → 턴 진행(4턴+) |
 | 봇 | `bot` 방에서 47회 응답 · 3턴 진행 확인(체인/소환/엔드) |
 | 핵심 수정 | ① 코어 자리 = `MSG_START` playertype(선공=0), 방 자리 아님 ② RPS 1..3 (0은 서버가 무시) ③ `SELECT_CHAIN` 23B(loc_info) ④ 배선을 카드DB 로드보다 먼저 ⑤ `MSG_START` 마다 필드 초기화 |
@@ -235,6 +235,7 @@ client/tools/                 sync-data.py · refresh.sh · patch-cards-meta.py 
 docs/                         STATE · EDOPRO-COMPARISON(원본 대조) · YGO-FIELD-LAYOUT(§7 원본 좌표)
                               · DESIGN-V2 · GAP-ANALYSIS · DATA-REPOS
 ```
+
 
 
 

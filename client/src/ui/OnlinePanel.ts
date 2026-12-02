@@ -99,6 +99,16 @@ export class OnlinePanel {
               <button id="ol-copy" title="방 문자열 복사">복사</button>
               <span class="tag">상대도 <b>같은 문자열</b>로 접속해야 같은 방입니다.</span>
             </div>
+            <div class="row" style="margin-top:4px">
+              <span class="tag">빠른 설정</span>
+              <button data-opt="b=1">싱글(1판)</button>
+              <button data-opt="b=3">매치(3판)</button>
+              <button data-opt="l=8000">LP 8000</button>
+              <button data-opt="l=4000">LP 4000</button>
+              <button data-opt="t=300">시간 300</button>
+              <button data-opt="ocg">OCG</button>
+              <button data-opt="tcg">TCG</button>
+            </div>
           </div>
 
           <div id="ol-7911" class="hidden">
@@ -234,6 +244,9 @@ export class OnlinePanel {
         () => this.hint(`복사 실패 — 직접 선택하세요: ${s}`),
       );
     });
+    this.root.querySelectorAll<HTMLButtonElement>('#ol-7914 [data-opt]').forEach((b) => {
+      b.addEventListener('click', () => this.applyRoomOption(b.dataset.opt ?? ''));
+    });
     $('ol-rematch-yes').addEventListener('click', () => {
       this.core?.rematch(true);
       this.log('재대결 수락');
@@ -269,6 +282,27 @@ export class OnlinePanel {
     }
     this.composeRoomString();
     this.syncServerUi();
+  }
+
+  /** 빠른 설정 — 옵션 문자열에서 같은 키를 교체한다(ocg/tcg 는 상호 배타). */
+  private applyRoomOption(opt: string): void {
+    if (!opt) return;
+    const el = this.root.querySelector('#ol-opts') as HTMLInputElement | null;
+    if (!el) return;
+    const [key, value] = opt.split('=', 2);
+    const flag = value === undefined;
+    const parts = el.value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .filter((s) => {
+        const k = s.split('=', 1)[0];
+        if (flag) return !(k === 'ocg' || k === 'tcg' || k === key);
+        return k !== key;
+      });
+    parts.push(opt);
+    el.value = parts.join(',');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   /** 7914/7911 에 따라 입력칸을 바꾼다(엉뚱한 칸에 값을 넣고 헤매지 않게) */
