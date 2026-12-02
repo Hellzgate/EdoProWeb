@@ -108,6 +108,8 @@ export class DuelScreen {
   private fx?: CanvasRenderingContext2D;
   private log: string[] = [];
   private prompt: Prompt | null = null;
+  /** 로컬 상대 덱(선택) — 없으면 내 덱과 같은 덱 */
+  private oppDeck: LocalDeck | null = null;
   /** 가위바위보/선공 선택 UI 표시 중 — render 가 덮어쓰지 않게 */
   private choosing = false;
   private sel = new Set<number>();
@@ -135,7 +137,8 @@ export class DuelScreen {
         <div>
           <div class="row">
             <button id="d-start" class="primary">기본 덱으로 시작</button>
-            <input id="d-ydk" type="file" accept=".ydk" />
+            <input id="d-ydk" type="file" accept=".ydk" title="내 덱" />
+            <input id="d-ydk2" type="file" accept=".ydk" title="상대 덱(선택)" />
             <label class="tag"><input id="d-auto" type="checkbox" /> 내 턴도 자동</label>
             <button id="d-stop">중지</button>
             <button id="d-save" disabled>리플레이 저장</button>
@@ -376,6 +379,14 @@ export class DuelScreen {
       const txt = await f.text();
       void this.start(parseYdk(txt));
     });
+    this.$<HTMLInputElement>('d-ydk2').addEventListener('change', async (e) => {
+      const f = (e.target as HTMLInputElement).files?.[0];
+      if (!f) return;
+      const txt = await f.text();
+      this.oppDeck = parseYdk(txt)[0] ?? null;
+      this.pushLog(`상대 덱: ${f.name} (메인 ${this.oppDeck?.main.length ?? 0})`);
+      (e.target as HTMLInputElement).value = '';
+    });
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !this.prompt) return;
@@ -418,9 +429,9 @@ export class DuelScreen {
     this.busy = true;
 
     const saved = deck ?? savedDeckPair();
-    const decks: [LocalDeck, LocalDeck] = saved
-      ? [saved[0]!, saved[1] ?? saved[0]!]
-      : [defaultDeck(this.cards), defaultDeck(this.cards)];
+    const mine = saved?.[0] ?? defaultDeck(this.cards);
+    const foe = deck?.[1] ?? this.oppDeck ?? saved?.[1] ?? defaultDeck(this.cards);
+    const decks: [LocalDeck, LocalDeck] = [mine, foe];
     if (saved) {
       this.$('d-start').textContent = `내 덱으로 시작 (${decks[0].main.length}장)`;
       if (decks[0].main.length < 40) this.pushLog(`경고: 메인 덱 ${decks[0].main.length}장 (40장 권장)`);
@@ -607,7 +618,7 @@ export class DuelScreen {
 
   /** 온라인에서는 로컬 전용 조작(덱 선택·자동·체인 모드)을 숨긴다 */
   private setOnlineChrome(on: boolean): void {
-    for (const id of ['d-start', 'd-ydk', 'd-auto', 'd-chain']) {
+    for (const id of ['d-start', 'd-ydk', 'd-ydk2', 'd-auto', 'd-chain']) {
       const el = this.root.querySelector(`#${id}`) as HTMLElement | null;
       if (el) el.style.display = on ? 'none' : '';
     }
