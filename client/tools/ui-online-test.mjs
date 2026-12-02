@@ -86,7 +86,9 @@ try {
     status: document.querySelector('#ol-status')?.textContent,
     room: document.querySelector('#ol-roominfo')?.textContent,
     slots: document.querySelector('#ol-slots')?.textContent,
-    log: document.querySelector('#ol-log')?.textContent?.slice(-400)
+    log: document.querySelector('#ol-log')?.textContent?.slice(-300),
+    lan: (document.querySelector('#ol-lan')?.textContent || ''),
+    lanShown: getComputedStyle(document.querySelector('#ol-lan-row')).display !== 'none'
   })`);
 
   console.log('DECK', deckInfo);
@@ -101,3 +103,4 @@ try {
 } finally {
   proc.kill();
 }
+

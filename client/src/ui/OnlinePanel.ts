@@ -30,6 +30,8 @@ export class OnlinePanel {
   private duelHandedOff = false;
   private readonly baseHost: string;
   private readonly proxyBase: string;
+  /** HTTPS→LAN 안내 링크 베이스(빌드 시 VITE_LAN_URL, 없으면 현재 호스트:7560) */
+  private readonly lanBase = lanBaseUrl();
   private core: RemoteCore | null = null;
   private deck: YdkDeck = EMPTY_DECK;
   private deckName = '';
@@ -212,7 +214,15 @@ export class OnlinePanel {
     core.on('error', (e) => {
       this.log(`오류: ${e.message}`);
       if (location.protocol === 'https:' && /WebSocket|연결/i.test(e.message)) {
-        this.hint(`HTTPS(8451) 경유 WS가 막혀 있을 수 있습니다 — http://${location.hostname}:7560/ 로 접속해 보세요.`);
+        this.hint('HTTPS(8451)에서는 Synology 역프록시가 WS 업그레이드를 넘겨주지 않습니다. 아래 LAN 주소 링크로 열어 주세요.');
+        const row = this.root.querySelector('#ol-lan-row') as HTMLElement | null;
+        const a = this.root.querySelector('#ol-lan') as HTMLAnchorElement | null;
+        const lan = `${this.lanBase}/#online`;
+        if (a) {
+          a.href = lan;
+          a.textContent = lan;
+        }
+        if (row) row.style.display = 'block';
       }
     });
   }
@@ -419,4 +429,13 @@ function modeLabel(mode: number): string {
 
 
 
+
+
+
+/** LAN 안내 링크 — 빌드 변수(VITE_LAN_URL) 우선, 없으면 현재 호스트의 7560 포트 */
+function lanBaseUrl(): string {
+  const configured = import.meta.env.VITE_LAN_URL;
+  if (configured) return configured.replace(/\/$/, '');
+  return `http://${location.hostname}:7560`;
+}
 
